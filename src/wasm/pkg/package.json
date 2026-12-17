@@ -1,0 +1,17 @@
+{
+  "name": "logo-engine",
+  "type": "module",
+  "description": "Rust/WASM image analysis and contour extraction engine for 3D Logo Studio",
+  "version": "0.1.0",
+  "license": "MIT",
+  "files": [
+    "logo_engine_bg.wasm",
+    "logo_engine.js",
+    "logo_engine.d.ts"
+  ],
+  "main": "logo_engine.js",
+  "types": "logo_engine.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}
