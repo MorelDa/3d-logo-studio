@@ -4,6 +4,8 @@ Aplicación web profesional para convertir logotipos 2D (PNG, JPG, JPEG, WEBP o 
 
 > Interfaz en español · React 19 + TypeScript + Vite + Three.js (React Three Fiber + Drei) + Tailwind CSS v4 · Motor de contornos en Rust compilado a WebAssembly.
 
+**Demo en producción:** <https://3d-logo-studio-lake.vercel.app> · **Repositorio:** <https://github.com/MorelDa/3d-logo-studio>
+
 ---
 
 ## Características
@@ -143,6 +145,12 @@ npx vercel --prod # producción
 ```
 
 No se necesitan variables de entorno ni funciones serverless. El `.wasm` ya compilado se incluye en `dist/assets/` durante el build.
+
+### Publicación actual
+
+- **URL de producción:** <https://3d-logo-studio-lake.vercel.app> (proyecto Vercel `3d-logo-studio`, conectado a `MorelDa/3d-logo-studio`).
+- Cada push a `main` en GitHub vuelve a desplegar automáticamente en producción.
+- El proyecto Rust/WASM **no** se compila en Vercel: el artefacto versionado en `src/wasm/pkg/` se empaqueta en `dist/assets/logo_engine_bg-*.wasm`. Para regenerarlo: `npm run build:wasm` (requiere Rust + wasm-pack).
 
 ---
 
