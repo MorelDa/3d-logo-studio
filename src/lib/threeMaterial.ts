@@ -9,6 +9,34 @@ export function getNoiseTexture(): THREE.CanvasTexture {
   return noiseTexture;
 }
 
+/**
+ * Lit image material for the logo caps. It deliberately ignores the metallic
+ * preset so changing gold/bronze/chrome only affects sides and bevel.
+ */
+export function createFaceMaterial(
+  texture: THREE.Texture | null,
+  opts: { opacity: number; transparent: boolean; name?: string },
+): THREE.MeshStandardMaterial {
+  if (texture) {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: texture,
+    metalness: 0,
+    roughness: 0.55,
+    opacity: THREE.MathUtils.clamp(opts.opacity, 0, 1),
+    transparent: opts.transparent || opts.opacity < 0.999,
+    alphaTest: 0,
+    side: THREE.FrontSide,
+    depthWrite: !(opts.transparent || opts.opacity < 0.999),
+  });
+  material.name = opts.name ?? 'logo-face';
+  return material;
+}
+
 export function createThreeMaterial(
   settings: MaterialSettings,
   opts: { color: string; map?: THREE.Texture | null; bump?: boolean },
@@ -44,12 +72,13 @@ export function createThreeMaterial(
 }
 
 export function updateThreeMaterial(
-  material: THREE.MeshPhysicalMaterial,
+  material: THREE.Material,
   settings: MaterialSettings,
   opacityMultiplier: number,
+  keepTransparent = false,
 ) {
   const opacity = THREE.MathUtils.clamp(settings.opacity * opacityMultiplier, 0, 1);
-  const transparent = opacity < 0.999;
+  const transparent = keepTransparent || opacity < 0.999;
   if (Math.abs(material.opacity - opacity) > 0.0005) material.opacity = opacity;
   if (material.transparent !== transparent) {
     material.transparent = transparent;

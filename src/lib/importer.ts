@@ -1,8 +1,18 @@
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
-import type { LogoShape, Point, SourceData } from '../types';
+import type { LogoShape, Point, SourceData, UvRect } from '../types';
 import { uid } from '../types';
 import { extractPalette, rgbToHex, sampleShapeColor } from './color';
 import { traceImageData, type TraceOptions, type TraceResult } from './engine';
+import {
+  fallbackUvRect,
+  normalizeShapesDetailed,
+  rasterUvRect,
+  svgIntrinsicSize,
+  svgUvRect,
+  transformUvRect,
+} from './uv';
+
+export { normalizeShapes } from './uv';
 
 export interface DecodedImage {
   name: string;
@@ -102,11 +112,20 @@ export async function decodeFile(file: File, maxSize = 1024): Promise<DecodedIma
   };
 }
 
+export interface SvgImport {
+  shapes: LogoShape[];
+  uvRect: UvRect;
+}
+
 /** Parse SVG paths into normalized shapes, preserving original fill colours. */
-export function svgToShapes(svgText: string, detail = 18): LogoShape[] {
+export function svgToShapesDetailed(
+  svgText: string,
+  detail = 18,
+  imageWidth = 0,
+  imageHeight = 0,
+): SvgImport {
   const data = new SVGLoader().parse(svgText);
-  const shapes: LogoShape[] = [];
-  let index = 0;
+  const raw: LogoShape[] = [];
   for (const path of data.paths) {
     let subShapes;
     try {
@@ -120,24 +139,34 @@ export function svgToShapes(svgText: string, detail = 18): LogoShape[] {
       const outer: Point[] = extracted.shape.map((v) => [v.x, -v.y]);
       const holes: Point[][] = extracted.holes.map((hole) => hole.map((v) => [v.x, -v.y]));
       if (outer.length < 3) continue;
-      shapes.push({
+      raw.push({
         id: uid('shape'),
         contours: [outer, ...holes],
         color,
         visible: true,
       });
-      index++;
     }
   }
-  if (shapes.length === 0) throw new Error('No filled vector paths were found in this SVG.');
-  void index;
-  return normalizeShapes(shapes);
+  if (raw.length === 0) throw new Error('No filled vector paths were found in this SVG.');
+
+  const normalized = normalizeShapesDetailed(raw);
+  const rawRect = svgUvRect(svgText, imageWidth, imageHeight);
+  const uvRect = rawRect
+    ? transformUvRect(rawRect, normalized.transform)
+    : fallbackUvRect(normalized.shapes, imageWidth, imageHeight);
+  return { shapes: normalized.shapes, uvRect };
+}
+
+export function svgToShapes(svgText: string, detail = 18): LogoShape[] {
+  return svgToShapesDetailed(svgText, detail).shapes;
 }
 
 export interface ImportedShapes {
   shapes: LogoShape[];
   palette: string[];
   trace?: TraceResult;
+  /** Image rectangle in the tracer's centered coordinate space. */
+  uvRect: UvRect;
 }
 
 /** Trace a raster image and attach a sampled original colour to every shape. */
@@ -159,40 +188,32 @@ export function traceRaster(
     const sampled = sampleShapeColor(imageData, logoShape, options.alphaThreshold ?? 24);
     return { ...logoShape, color: sampled || palette[0] || fallbackColor };
   });
-  return { shapes, palette, trace: result };
+  return {
+    shapes,
+    palette,
+    trace: result,
+    uvRect: rasterUvRect(imageData.width, imageData.height),
+  };
 }
 
-/** Re-center and uniformly scale shapes to a 2-unit max dimension (aspect preserved). */
-export function normalizeShapes(shapes: LogoShape[]): LogoShape[] {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const shape of shapes) {
-    for (const contour of shape.contours) {
-      for (const [x, y] of contour) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-  if (!Number.isFinite(minX)) return shapes;
-  const w = Math.max(1e-6, maxX - minX);
-  const h = Math.max(1e-6, maxY - minY);
-  const scale = 2 / Math.max(w, h);
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  return shapes.map((shape) => ({
-    ...shape,
-    contours: shape.contours.map((contour) =>
-      contour.map(([x, y]) => [(x - cx) * scale, (y - cy) * scale] as Point),
-    ),
-  }));
-}
-
-export function buildSource(decoded: DecodedImage, shapes: LogoShape[], palette: string[]): SourceData {
+/**
+ * Normalizes the contours and moves the original-image rectangle through the
+ * exact same transform, so the picture stays aligned with the traced logo.
+ * `uvRect` must be expressed in the same coordinate space as `shapes`.
+ */
+export function buildSource(
+  decoded: DecodedImage,
+  shapes: LogoShape[],
+  palette: string[],
+  uvRect?: UvRect | null,
+): SourceData {
+  const normalized = normalizeShapesDetailed(shapes);
+  const sourceRect =
+    uvRect ??
+    (decoded.kind === 'raster' ? rasterUvRect(decoded.width, decoded.height) : null);
+  const finalRect = sourceRect
+    ? transformUvRect(sourceRect, normalized.transform)
+    : fallbackUvRect(normalized.shapes, decoded.width, decoded.height);
   return {
     name: decoded.name,
     kind: decoded.kind,
@@ -200,14 +221,16 @@ export function buildSource(decoded: DecodedImage, shapes: LogoShape[], palette:
     dataUrl: decoded.dataUrl,
     width: decoded.width,
     height: decoded.height,
-    shapes: normalizeShapes(shapes),
+    shapes: normalized.shapes,
     palette: palette.length ? palette : shapes.slice(0, 6).map((s) => s.color),
+    uvRect: finalRect,
   };
 }
 
 export function sourceFromSvg(svgText: string, name: string, dataUrl?: string): SourceData {
-  const shapes = svgToShapes(svgText);
-  const palette = [...new Set(shapes.map((s) => s.color))].slice(0, 8);
+  const size = svgIntrinsicSize(svgText);
+  const imported = svgToShapesDetailed(svgText, 18, size.width, size.height);
+  const palette = [...new Set(imported.shapes.map((s) => s.color))].slice(0, 8);
   const encoded =
     dataUrl ??
     `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
@@ -216,10 +239,11 @@ export function sourceFromSvg(svgText: string, name: string, dataUrl?: string): 
     kind: 'svg',
     mime: 'image/svg+xml',
     dataUrl: encoded,
-    width: 512,
-    height: 512,
-    shapes,
+    width: size.width,
+    height: size.height,
+    shapes: imported.shapes,
     palette,
+    uvRect: imported.uvRect,
   };
 }
 

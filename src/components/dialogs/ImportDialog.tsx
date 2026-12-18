@@ -11,14 +11,14 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { LogoShape, Point } from '../../types';
+import type { LogoShape, Point, UvRect } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { Button, ColorField, IconButton, Modal, Segmented, Slider, Toggle } from '../ui';
 import {
   buildSource,
   decodeFile,
   defaultTraceOptionsFor,
-  svgToShapes,
+  svgToShapesDetailed,
   traceRaster,
   type DecodedImage,
 } from '../../lib/importer';
@@ -80,6 +80,7 @@ export function ImportDialog() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [uvRect, setUvRect] = useState<UvRect | null>(null);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
@@ -88,6 +89,7 @@ export function ImportDialog() {
     setDecoded(null);
     setShapes([]);
     setPalette([]);
+    setUvRect(null);
     setTraceInfo(null);
     setSourceName('');
     setError(null);
@@ -103,6 +105,7 @@ export function ImportDialog() {
       const elapsed = performance.now() - started;
       setShapes(result.shapes);
       setPalette(result.palette);
+      setUvRect(result.uvRect);
       setTraceInfo({
         engine: result.trace?.engine ?? 'js-fallback',
         loops: result.trace?.loops ?? result.shapes.length,
@@ -116,6 +119,7 @@ export function ImportDialog() {
       }
     } catch (err) {
       setShapes([]);
+      setUvRect(null);
       setError(err instanceof Error ? err.message : 'El trazado de contornos ha fallado.');
     } finally {
       setBusy(false);
@@ -132,20 +136,21 @@ export function ImportDialog() {
       if (image.kind === 'svg') {
         try {
           const started = performance.now();
-          const imported = svgToShapes(image.svgText ?? '');
-          const colors = [...new Set(imported.map((shape) => shape.color))];
-          setShapes(imported);
+          const imported = svgToShapesDetailed(image.svgText ?? '', 18, image.width, image.height);
+          const colors = [...new Set(imported.shapes.map((shape) => shape.color))];
+          setShapes(imported.shapes);
           setPalette(colors);
+          setUvRect(imported.uvRect);
           setTraceInfo({
             engine: 'svg-loader',
-            loops: imported.length,
-            points: imported.reduce(
+            loops: imported.shapes.length,
+            points: imported.shapes.reduce(
               (sum, shape) => sum + shape.contours.reduce((acc, contour) => acc + contour.length, 0),
               0,
             ),
             ms: performance.now() - started,
           });
-          setError(imported.length === 0 ? 'El SVG no contiene trazados rellenos.' : null);
+          setError(imported.shapes.length === 0 ? 'El SVG no contiene trazados rellenos.' : null);
         } catch (err) {
           setError(err instanceof Error ? err.message : 'No se pudieron leer los trazados del SVG.');
         } finally {
@@ -253,7 +258,7 @@ export function ImportDialog() {
 
   const commit = () => {
     if (!decoded || shapes.length === 0) return;
-    const source = buildSource(decoded, shapes, palette);
+    const source = buildSource(decoded, shapes, palette, uvRect);
     if (sourceName.trim()) source.name = sourceName.trim();
     addSource(target, source);
     close();

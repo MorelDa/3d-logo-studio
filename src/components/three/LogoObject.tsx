@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { MaterialSettings } from '../../types';
+import type { MaterialSettings, SourceData } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import {
   buildBackGeometry,
@@ -9,7 +9,7 @@ import {
   disposeBuiltLogo,
   type BuiltLogo,
 } from '../../lib/geometry';
-import { createThreeMaterial, updateThreeMaterial } from '../../lib/threeMaterial';
+import { createFaceMaterial, createThreeMaterial, updateThreeMaterial } from '../../lib/threeMaterial';
 import { evaluateOffsets } from '../../lib/animations';
 import { viewport } from '../../lib/viewportBridge';
 import { degToRad } from '../../lib/utils';
@@ -17,8 +17,9 @@ import { degToRad } from '../../lib/utils';
 const EMPTY_LOGO: BuiltLogo = { parts: [], triangles: 0, vertices: 0 };
 
 interface MaterialEntry {
-  material: THREE.MeshPhysicalMaterial;
+  material: THREE.Material;
   settings: MaterialSettings;
+  keepTransparent?: boolean;
 }
 
 interface BuiltState {
@@ -27,8 +28,39 @@ interface BuiltState {
 }
 
 interface TextureState {
-  front: THREE.Texture | null;
-  back: THREE.Texture | null;
+  faceFront: THREE.Texture | null;
+  faceBack: THREE.Texture | null;
+  sideFront: THREE.Texture | null;
+  sideBack: THREE.Texture | null;
+}
+
+const EMPTY_TEXTURES: TextureState = {
+  faceFront: null,
+  faceBack: null,
+  sideFront: null,
+  sideBack: null,
+};
+
+function sourceHasAlpha(source: SourceData | null): boolean {
+  if (!source) return false;
+  if (source.kind === 'svg') return true;
+  const mime = source.mime.toLowerCase();
+  return mime !== 'image/jpeg' && mime !== 'image/jpg';
+}
+
+function renderParts(
+  logo: BuiltLogo,
+  faceMaterial: THREE.Material,
+  sideMaterials: MaterialEntry[],
+): { part: BuiltLogo['parts'][number]; material: THREE.Material }[] {
+  let sideIndex = 0;
+  return logo.parts.map((part) => ({
+    part,
+    material:
+      part.layer === 'face'
+        ? faceMaterial
+        : sideMaterials[sideIndex++]?.material ?? faceMaterial,
+  }));
 }
 
 /**
@@ -40,13 +72,14 @@ interface TextureState {
 export function LogoObject() {
   const project = useStudio((state) => state.project);
   const { sources, geometry, material, twoFace, visibility } = project;
+  const backSource = twoFace.useDifferentBack && sources.back ? sources.back : sources.front;
 
   const groupRef = useRef<THREE.Group>(null);
   const [built, setBuilt] = useState<BuiltState>({ front: EMPTY_LOGO, back: EMPTY_LOGO });
   const builtRef = useRef(built);
   builtRef.current = built;
 
-  const [textures, setTextures] = useState<TextureState>({ front: null, back: null });
+  const [textures, setTextures] = useState<TextureState>(EMPTY_TEXTURES);
 
   /* ---------------------------------------------------------------- */
   /* Geometry                                                          */
@@ -108,7 +141,7 @@ export function LogoObject() {
     let cancelled = false;
     const loader = new THREE.TextureLoader();
 
-    const load = async (url: string | null): Promise<THREE.Texture | null> => {
+    const load = async (url: string | null, kind: 'face' | 'side'): Promise<THREE.Texture | null> => {
       if (!url) return null;
       try {
         const texture = await loader.loadAsync(url);
@@ -117,45 +150,59 @@ export function LogoObject() {
           return null;
         }
         texture.colorSpace = THREE.SRGBColorSpace;
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.anisotropy = 4;
+        texture.anisotropy = 8;
+        if (kind === 'face') {
+          texture.wrapS = THREE.ClampToEdgeWrapping;
+          texture.wrapT = THREE.ClampToEdgeWrapping;
+        } else {
+          texture.wrapS = THREE.RepeatWrapping;
+          texture.wrapT = THREE.RepeatWrapping;
+        }
         return texture;
       } catch (error) {
-        console.warn('[3D Logo Studio] Could not load material texture', error);
+        console.warn('[3D Logo Studio] Could not load logo texture', error);
         return null;
       }
     };
 
-    Promise.all([load(material.mapDataUrl), load(twoFace.material.mapDataUrl)]).then(([front, back]) => {
+    Promise.all([
+      load(sources.front?.dataUrl ?? null, 'face'),
+      load(backSource?.dataUrl ?? null, 'face'),
+      load(material.mapDataUrl, 'side'),
+      load(twoFace.material.mapDataUrl, 'side'),
+    ]).then(([faceFront, faceBack, sideFront, sideBack]) => {
       if (cancelled) {
-        front?.dispose();
-        back?.dispose();
+        faceFront?.dispose();
+        faceBack?.dispose();
+        sideFront?.dispose();
+        sideBack?.dispose();
         return;
       }
-      setTextures({ front, back });
+      setTextures({ faceFront, faceBack, sideFront, sideBack });
     });
 
     return () => {
       cancelled = true;
     };
-  }, [material.mapDataUrl, twoFace.material.mapDataUrl]);
+  }, [sources.front?.dataUrl, backSource?.dataUrl, material.mapDataUrl, twoFace.material.mapDataUrl]);
 
   useEffect(() => {
     return () => {
-      textures.front?.dispose();
-      textures.back?.dispose();
+      textures.faceFront?.dispose();
+      textures.faceBack?.dispose();
+      textures.sideFront?.dispose();
+      textures.sideBack?.dispose();
     };
   }, [textures]);
 
   useEffect(() => {
-    if (textures.front) {
-      textures.front.repeat.setScalar(Math.max(0.01, material.mapRepeat));
-      textures.front.needsUpdate = true;
+    if (textures.sideFront) {
+      textures.sideFront.repeat.setScalar(Math.max(0.01, material.mapRepeat));
+      textures.sideFront.needsUpdate = true;
     }
-    if (textures.back) {
-      textures.back.repeat.setScalar(Math.max(0.01, twoFace.material.mapRepeat));
-      textures.back.needsUpdate = true;
+    if (textures.sideBack) {
+      textures.sideBack.repeat.setScalar(Math.max(0.01, twoFace.material.mapRepeat));
+      textures.sideBack.needsUpdate = true;
     }
     viewport.invalidate?.();
   }, [textures, material.mapRepeat, twoFace.material.mapRepeat]);
@@ -164,54 +211,73 @@ export function LogoObject() {
   /* Materials                                                         */
   /* ---------------------------------------------------------------- */
 
-  const frontMaterials = useMemo<MaterialEntry[]>(() => {
-    return built.front.parts.map((part) => {
-      const color = material.useSourceColors ? part.color : material.color;
-      const map = material.mapDataUrl ? textures.front : null;
-      const entry: MaterialEntry = {
-        settings: material,
-        material: createThreeMaterial(material, {
-          color,
-          map,
-          bump: geometry.relief > 0,
-        }),
-      };
-      if (geometry.relief > 0) entry.material.bumpScale = 0.004 + geometry.relief * 0.03;
-      return entry;
-    });
-  }, [built.front, material, textures.front, geometry.relief]);
-
   const backSettings = twoFace.material;
-  const backMaterials = useMemo<MaterialEntry[]>(() => {
-    return built.back.parts.map((part) => {
-      const color = backSettings.useSourceColors ? part.color : backSettings.color;
-      const map = backSettings.mapDataUrl ? textures.back : null;
-      const entry: MaterialEntry = {
-        settings: backSettings,
-        material: createThreeMaterial(backSettings, {
-          color,
-          map,
-          bump: geometry.relief > 0,
-        }),
-      };
-      if (geometry.relief > 0) entry.material.bumpScale = 0.004 + geometry.relief * 0.03;
-      return entry;
-    });
-  }, [built.back, backSettings, textures.back, geometry.relief]);
+  const frontAlpha = sourceHasAlpha(sources.front);
+  const backAlpha = sourceHasAlpha(backSource);
 
-  const allMaterials = useMemo(
-    () => [...frontMaterials, ...backMaterials],
-    [frontMaterials, backMaterials],
-  );
+  const materialSet = useMemo(() => {
+    const frontFace = createFaceMaterial(textures.faceFront, {
+      opacity: material.opacity,
+      transparent: frontAlpha,
+      name: 'logo-face-front',
+    });
+    const backFace = createFaceMaterial(textures.faceBack, {
+      opacity: backSettings.opacity,
+      transparent: backAlpha,
+      name: 'logo-face-back',
+    });
+
+    const makeSide = (
+      settings: MaterialSettings,
+      color: string,
+      map: THREE.Texture | null,
+    ): MaterialEntry => {
+      const instance = createThreeMaterial(settings, {
+        color,
+        map,
+        bump: geometry.relief > 0,
+      });
+      if (geometry.relief > 0) instance.bumpScale = 0.004 + geometry.relief * 0.03;
+      return { settings, material: instance };
+    };
+
+    const frontSides: MaterialEntry[] = [];
+    const backSides: MaterialEntry[] = [];
+    for (const part of built.front.parts) {
+      if (part.layer !== 'side') continue;
+      const color = material.useSourceColors ? part.color : material.color;
+      frontSides.push(makeSide(material, color, material.mapDataUrl ? textures.sideFront : null));
+    }
+    for (const part of built.back.parts) {
+      if (part.layer !== 'side') continue;
+      const color = backSettings.useSourceColors ? part.color : backSettings.color;
+      backSides.push(makeSide(backSettings, color, backSettings.mapDataUrl ? textures.sideBack : null));
+    }
+
+    const entries: MaterialEntry[] = [
+      { material: frontFace, settings: material, keepTransparent: frontAlpha },
+      { material: backFace, settings: backSettings, keepTransparent: backAlpha },
+      ...frontSides,
+      ...backSides,
+    ];
+
+    return {
+      frontFace,
+      backFace,
+      entries,
+      frontRender: renderParts(built.front, frontFace, frontSides),
+      backRender: renderParts(built.back, backFace, backSides),
+    };
+  }, [built, material, backSettings, textures, geometry.relief, frontAlpha, backAlpha]);
 
   useEffect(() => {
     return () => {
-      for (const entry of allMaterials) entry.material.dispose();
+      for (const entry of materialSet.entries) entry.material.dispose();
     };
-  }, [allMaterials]);
+  }, [materialSet]);
 
-  const materialsRef = useRef<MaterialEntry[]>(allMaterials);
-  materialsRef.current = allMaterials;
+  const materialsRef = useRef<MaterialEntry[]>(materialSet.entries);
+  materialsRef.current = materialSet.entries;
 
   /* ---------------------------------------------------------------- */
   /* Pose & viewport bridge                                            */
@@ -239,7 +305,7 @@ export function LogoObject() {
     group.scale.setScalar(scale);
 
     for (const entry of materialsRef.current) {
-      updateThreeMaterial(entry.material, entry.settings, offsets.opacity);
+      updateThreeMaterial(entry.material, entry.settings, offsets.opacity, entry.keepTransparent);
     }
   };
 
@@ -262,22 +328,22 @@ export function LogoObject() {
   return (
     <group ref={groupRef}>
       <group visible={visibility.front}>
-        {built.front.parts.map((part, index) => (
+        {materialSet.frontRender.map(({ part, material: meshMaterial }, index) => (
           <mesh
-            key={`front-${part.color}-${index}`}
+            key={`front-${part.layer}-${index}`}
             geometry={part.geometry}
-            material={frontMaterials[index]?.material}
+            material={meshMaterial}
             castShadow
             receiveShadow
           />
         ))}
       </group>
       <group visible={twoFace.enabled && visibility.back}>
-        {built.back.parts.map((part, index) => (
+        {materialSet.backRender.map(({ part, material: meshMaterial }, index) => (
           <mesh
-            key={`back-${part.color}-${index}`}
+            key={`back-${part.layer}-${index}`}
             geometry={part.geometry}
-            material={backMaterials[index]?.material}
+            material={meshMaterial}
             castShadow
             receiveShadow
           />

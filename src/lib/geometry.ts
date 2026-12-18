@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { GeometrySettings, LogoShape, Point, SourceData } from '../types';
+import type { GeometrySettings, LogoShape, Point, SourceData, UvRect } from '../types';
 import { degToRad } from './utils';
+import { resolveUvRect } from './uv';
+
+export type GeometryLayer = 'face' | 'side';
 
 export interface GeometryPart {
   geometry: THREE.BufferGeometry;
   color: string;
+  layer: GeometryLayer;
 }
 
 export interface BuiltLogo {
@@ -102,11 +106,17 @@ function prepareContour(
   return pts;
 }
 
+interface ShapeTransform {
+  shape: THREE.Shape;
+  center: Point;
+  scale: number;
+}
+
 function shapeToThreeShape(
   shape: LogoShape,
   settings: GeometrySettings,
   mirror: boolean,
-): THREE.Shape | null {
+): ShapeTransform | null {
   const contours = shape.contours;
   if (!contours.length || contours[0].length < 3) return null;
   let minX = Infinity;
@@ -138,7 +148,7 @@ function shapeToThreeShape(
     if (hole.length < 3) continue;
     shape3.holes.push(new THREE.Path(hole.map(([x, y]) => new THREE.Vector2(x, y))));
   }
-  return shape3;
+  return { shape: shape3, center, scale };
 }
 
 function smoothNormals(geometry: THREE.BufferGeometry) {
@@ -217,6 +227,122 @@ function countTriangles(geometry: THREE.BufferGeometry): number {
   return geometry.getIndex() ? geometry.getIndex()!.count / 3 : position.count / 3;
 }
 
+function extractRange(
+  geometry: THREE.BufferGeometry,
+  start: number,
+  count: number,
+): THREE.BufferGeometry | null {
+  if (count <= 0) return null;
+  const result = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) {
+    const attribute = geometry.getAttribute(name) as THREE.BufferAttribute;
+    const itemSize = attribute.itemSize;
+    const from = start * itemSize;
+    const to = (start + count) * itemSize;
+    const array = (attribute.array as Float32Array).slice(from, to);
+    result.setAttribute(name, new THREE.BufferAttribute(array, itemSize, attribute.normalized));
+  }
+  result.computeBoundingBox();
+  result.computeBoundingSphere();
+  return result;
+}
+
+interface CapUvTransform {
+  center: Point;
+  scale: number;
+  mirror: boolean;
+}
+
+/**
+ * Projects the original image over the extruded cap. The UVs are computed in
+ * the pre-transform contour space and then the per-shape scale/offset is
+ * inverted, so changing geometry scale or spacing moves the picture with the
+ * logo instead of cropping it. The rear cap is horizontally mirrored so it
+ * reads correctly when the object is seen from behind.
+ */
+function bakeCapUvs(
+  geometry: THREE.BufferGeometry,
+  uvRect: UvRect,
+  transform: CapUvTransform,
+) {
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!position) return;
+  let normal = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  let uv = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  if (!normal) {
+    normal = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+    geometry.setAttribute('normal', normal);
+  }
+  if (!uv) {
+    uv = new THREE.BufferAttribute(new Float32Array(position.count * 2), 2);
+    geometry.setAttribute('uv', uv);
+  }
+
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  const midZ = box ? (box.min.z + box.max.z) / 2 : 0;
+  const invScale = 1 / Math.max(1e-6, transform.scale);
+  const rectW = Math.max(1e-6, uvRect.width);
+  const rectH = Math.max(1e-6, uvRect.height);
+
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const top = z >= midZ;
+    const contourX = transform.center[0] + (x - transform.center[0]) * invScale;
+    const contourY = transform.center[1] + (y - transform.center[1]) * invScale;
+    const originalX = transform.mirror ? -contourX : contourX;
+    let u = (originalX - uvRect.x) / rectW;
+    const v = (contourY - uvRect.y) / rectH;
+    if (!top) u = 1 - u;
+    uv.setXY(i, u, v);
+    normal.setXYZ(i, 0, 0, top ? 1 : -1);
+  }
+  uv.needsUpdate = true;
+  normal.needsUpdate = true;
+}
+
+function splitExtrusion(
+  geometry: THREE.BufferGeometry,
+  uvRect: UvRect,
+  transform: CapUvTransform,
+): { caps: THREE.BufferGeometry[]; sides: THREE.BufferGeometry[] } {
+  const source = geometry.index ? geometry.toNonIndexed() : geometry;
+  const caps: THREE.BufferGeometry[] = [];
+  const sides: THREE.BufferGeometry[] = [];
+
+  if (source.groups.length === 0) {
+    const position = source.getAttribute('position');
+    if (position) {
+      const all = extractRange(source, 0, position.count);
+      if (all) sides.push(all);
+    }
+  } else {
+    for (const group of source.groups) {
+      const extracted = extractRange(source, group.start, group.count);
+      if (!extracted) continue;
+      if (group.materialIndex === 0) {
+        bakeCapUvs(extracted, uvRect, transform);
+        caps.push(extracted);
+      } else {
+        sides.push(extracted);
+      }
+    }
+  }
+
+  if (source !== geometry) source.dispose();
+  return { caps, sides };
+}
+
+function mergeGeometryList(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry[] {
+  if (geometries.length <= 1) return geometries;
+  const merged = mergeGeometries(geometries, false);
+  if (!merged) return geometries;
+  for (const geometry of geometries) geometry.dispose();
+  return [merged];
+}
+
 function buildPartsForShapes(
   shapes: LogoShape[],
   settings: GeometrySettings,
@@ -227,14 +353,17 @@ function buildPartsForShapes(
     zMode: 'center' | 'front' | 'back';
     bevel: boolean;
     colorOverride?: string;
+    uvRect: UvRect;
   },
 ): GeometryPart[] {
-  const groups = new Map<string, THREE.BufferGeometry[]>();
+  const capGeometries: THREE.BufferGeometry[] = [];
+  const sideGroups = new Map<string, THREE.BufferGeometry[]>();
+
   for (const shape of shapes) {
     if (!shape.visible) continue;
-    const threeShape = shapeToThreeShape(shape, settings, opts.mirror);
-    if (!threeShape) continue;
-    const geometry = extrudeShapes([threeShape], {
+    const built = shapeToThreeShape(shape, settings, opts.mirror);
+    if (!built) continue;
+    const geometry = extrudeShapes([built.shape], {
       totalDepth: opts.totalDepth,
       bevelEnabled: opts.bevel,
       bevelThickness: settings.bevelThickness,
@@ -245,24 +374,29 @@ function buildPartsForShapes(
       zMode: opts.zMode,
     });
     if (!geometry) continue;
+
+    const split = splitExtrusion(geometry, opts.uvRect, {
+      center: built.center,
+      scale: built.scale,
+      mirror: opts.mirror,
+    });
+    geometry.dispose();
+    capGeometries.push(...split.caps);
+
     const color = opts.sourceColors ? shape.color : (opts.colorOverride ?? '#ffffff');
-    const list = groups.get(color) ?? [];
-    list.push(geometry);
-    groups.set(color, list);
+    // Keep side geometry grouped by colour so metallic presets remain independent from the face image.
+    const list = sideGroups.get(color) ?? [];
+    list.push(...split.sides);
+    sideGroups.set(color, list);
   }
 
   const parts: GeometryPart[] = [];
-  for (const [color, geometries] of groups) {
-    if (geometries.length === 1) {
-      parts.push({ geometry: geometries[0], color });
-      continue;
-    }
-    const merged = mergeGeometries(geometries, false);
-    if (merged) {
-      for (const g of geometries) g.dispose();
-      parts.push({ geometry: merged, color });
-    } else {
-      for (const g of geometries) parts.push({ geometry: g, color });
+  for (const geometry of mergeGeometryList(capGeometries)) {
+    parts.push({ geometry, color: '#ffffff', layer: 'face' });
+  }
+  for (const [color, geometries] of sideGroups) {
+    for (const geometry of mergeGeometryList(geometries)) {
+      parts.push({ geometry, color, layer: 'side' });
     }
   }
   return parts;
@@ -281,6 +415,7 @@ export function buildFrontGeometry(
     zMode: settings.direction === 'both' ? 'center' : settings.direction,
     bevel: settings.bevelEnabled,
     colorOverride: '#ffffff',
+    uvRect: resolveUvRect(source),
   });
   return summarize(parts);
 }
@@ -301,6 +436,7 @@ export function buildBackGeometry(
     zMode: 'front',
     bevel: false,
     colorOverride: '#ffffff',
+    uvRect: resolveUvRect(source),
   });
   const rotation = Math.PI + degToRad(options.rotation);
   for (const part of parts) {

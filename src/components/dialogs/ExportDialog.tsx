@@ -799,7 +799,7 @@ export function ExportDialog() {
                 options={[
                   { value: 'glb', label: 'GLB · binario' },
                   { value: 'gltf', label: 'GLTF · JSON' },
-                  { value: 'obj', label: 'OBJ · malla' },
+                  { value: 'obj', label: 'OBJ · ZIP' },
                 ]}
                 onChange={(value) => {
                   patch((draft) => {
@@ -824,7 +824,7 @@ export function ExportDialog() {
                 {
                   id: 'obj',
                   title: 'OBJ',
-                  text: 'Solo malla (vértices, normales y caras). Sin materiales ni colores; útil para intercambio genérico.',
+                  text: 'ZIP con malla .obj, biblioteca .mtl y texturas PNG. Conserva colores y ambas caras; útil para intercambio genérico.',
                 },
               ].map((item) => (
                 <button
@@ -851,10 +851,16 @@ export function ExportDialog() {
               ))}
             </div>
             <Notice tone="neutral" icon={<Info size={13} />}>
-              Se exporta el objeto 3D en su pose inicial (t = 0) con los ajustes actuales de extrusión, bisel, caras y
+              Se exporta el objeto 3D en su pose actual con los ajustes de extrusión, bisel, caras, texturas y
               materiales. Los keyframes y la animación no se incluyen en el modelo.
             </Notice>
-            {exportButton(`Exportar modelo .${exportSettings.modelFormat}`, exportModelNow, <Box size={12} />)}
+            {exportButton(
+              exportSettings.modelFormat === 'obj'
+                ? 'Exportar modelo .zip (OBJ + MTL + texturas)'
+                : `Exportar modelo .${exportSettings.modelFormat}`,
+              exportModelNow,
+              <Box size={12} />,
+            )}
           </div>
         )}
       </div>

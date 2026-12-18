@@ -485,8 +485,9 @@ export function SettingsDialog() {
               distintos al área dibujada, la vista previa superpuesta puede quedar desplazada aunque la geometría 3D sea correcta.
             </li>
             <li>
-              <span className="text-fg/90">Modelos 3D:</span> GLB/GLTF conservan geometría y materiales PBR estándar; OBJ solo
-              geometría. Ninguno incluye los keyframes de animación. Óxido, cristal y transmisión se aproximan con parámetros PBR.
+              <span className="text-fg/90">Modelos 3D:</span> GLB/GLTF conservan geometría, texturas y materiales PBR
+              estándar; OBJ se entrega como ZIP con .obj, .mtl y texturas PNG. Ninguno incluye los keyframes de animación.
+              Óxido, cristal y transmisión se aproximan con parámetros PBR.
             </li>
             <li>
               <span className="text-fg/90">Relieve procedural:</span> es un mapa de rugosidad/normal generado por canvas; en GLB/GLTF

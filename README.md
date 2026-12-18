@@ -23,7 +23,8 @@ Aplicación web profesional para convertir logotipos 2D (PNG, JPG, JPEG, WEBP o 
 - Extrusión con profundidad configurable, dirección (`ambas`, `delantera`, `trasera`), escala, separación y grosor de contorno (offset).
 - **Bisel** real (`bevelEnabled`, tamaño, grosor, segmentos), redondeo de esquinas (Chaikin), nivel de detalle y suavizado de normales.
 - **Relieve procedural** aplicado mediante textura de rugosidad/normal generada en canvas.
-- **Dos caras**: placa trasera real independiente con su propio diseño (o el delantero espejado/rotado), material y color propios.
+- **Dos caras**: placa trasera real independiente con su propio diseño (o la misma imagen orientada para leerse desde detrás), material y color propios.
+- **Imagen original en las caras**: la textura del logo se proyecta con UV planares sobre el frente y el dorso; el bisel y los laterales usan materiales PBR independientes (oro, bronce, plata, cromo…), de modo que cambiar el metal no sustituye la imagen.
 - Materiales PBR por color de forma o globales: preset + color, metalizado, rugosidad, transmisión, espesor, IOR, clearcoat, reflectividad, emisivo, textura de mapa, wireframe y sombreado plano.
 
 ### Vista previa y ambiente
@@ -45,7 +46,7 @@ Aplicación web profesional para convertir logotipos 2D (PNG, JPG, JPEG, WEBP o 
 | **Vídeo MP4** | H.264 si el navegador soporta `MediaRecorder` con MP4 (siempre opaco). |
 | **Imagen PNG / JPG** | Fotograma actual a 720p, 1080p, 1440p, 4K o resolución personalizada. PNG conserva alfa. |
 | **Secuencia PNG (.zip)** | Todos los fotogramas a los FPS elegidos (24–60), con alfa real por fotograma. Alternativa fiable cuando el vídeo no conserva transparencia. |
-| **Modelo 3D** | GLB, GLTF (geometría + materiales PBR) u OBJ (solo malla). |
+| **Modelo 3D** | GLB y GLTF (geometría, UVs, texturas originales y materiales PBR) u OBJ en ZIP (`.obj` + `.mtl` + texturas PNG). |
 
 - Resoluciones predefinidas 720p / 1080p / 1440p / 4K y personalizadas (64–7680 px), FPS 24/25/30/50/60.
 - Progreso, cancelación y avisos claros. Si el navegador no conserva el alfa en WebM o no soporta MP4, la app lo detecta, lo explica y ofrece la secuencia PNG como alternativa; nunca simula transparencia.
@@ -119,8 +120,8 @@ vercel.json               Configuración de despliegue estático
 
 ### Flujo de datos
 
-1. **Importar** → imagen decodificada a `ImageData` → `traceImageData` (WASM) → formas normalizadas → `addSource`.
-2. **Geometría** → `LogoObject` (Three.js) construye `Shape`/`ExtrudeGeometry` por forma, agrupa por color, fusiona y aplica materiales PBR; la cara trasera es una placa extruida independiente.
+1. **Importar** → imagen decodificada a `ImageData` → `traceImageData` (WASM) → formas normalizadas + `uvRect` de la imagen original → `addSource`.
+2. **Geometría** → `LogoObject` (Three.js) construye `Shape`/`ExtrudeGeometry` por forma, separa las tapas (UV de imagen) de laterales/bisel (PBR por color), fusiona y aplica materiales; la cara trasera es una placa extruida independiente con la misma textura orientada para verse desde detrás.
 3. **Animación** → el timeline escribe `time` en el store; `PlaybackDriver`/`LogoObject` evalúan las pistas y aplican offsets de pose y opacidad.
 4. **Exportación** → `prepareExport` redimensiona el renderer, oculta ayudas (rejilla, gizmo, sombra) y renderiza manualmente en cada instante; la grabación WebM/MP4 se hace en tiempo real sobre `canvas.captureStream`.
 
@@ -181,7 +182,7 @@ Visor: arrastrar para orbitar, rueda para zoom, clic derecho o `Mayús` + arrast
 - **Resoluciones altas**: 4K y tamaños personalizados grandes dependen de la memoria de GPU y del tamaño máximo de renderbuffer.
 - **Secuencias largas**: la secuencia PNG se empaqueta en memoria; muchos fotogramas a 4K consumen RAM y tiempo.
 - **Trazado SVG**: las formas provienen de los paths; si el `viewBox` tiene márgenes distintos al área dibujada, la superposición de la vista previa en el asistente puede verse desplazada aunque la geometría 3D sea correcta.
-- **Modelos 3D**: GLB/GLTF conservan materiales PBR estándar; OBJ solo geometría. No incluyen animación. Transmisión, clearcoat, relieve procedural y emisivos pueden representarse de forma aproximada según el visor de destino.
+- **Modelos 3D**: GLB/GLTF conservan geometría, UVs, texturas originales y materiales PBR estándar; OBJ se entrega como ZIP con `.obj`, `.mtl` y texturas PNG. No incluyen animación. Transmisión, clearcoat, relieve procedural y emisivos pueden representarse de forma aproximada según el visor de destino.
 - **Copia local**: el autoguardado vive en el IndexedDB de ese navegador y dispositivo; no se sincroniza entre equipos. Descarga siempre el `.3dlogo` para conservar o compartir el proyecto.
 - **Motor WASM**: si el `.wasm` no se carga (por ejemplo, por una política CSP restrictiva), se usa el trazador JavaScript equivalente y la interfaz lo indica con «JS fallback».
 

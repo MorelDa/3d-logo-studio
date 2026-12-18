@@ -1,6 +1,7 @@
 import type { Project, SourceData } from '../types';
 import { createEmptyProject } from './defaults';
 import { downloadBlob, sanitizeFilename } from './utils';
+import { isValidUvRect } from './uv';
 
 const DB_NAME = '3d-logo-studio';
 const STORE = 'autosave';
@@ -79,6 +80,7 @@ function normalizeSource(source: unknown): SourceData | null {
     width: s.width ?? 512,
     height: s.height ?? 512,
     palette: Array.isArray(s.palette) ? s.palette : [],
+    uvRect: isValidUvRect(s.uvRect) ? { ...s.uvRect } : undefined,
     shapes: s.shapes
       .filter((shape) => shape && Array.isArray(shape.contours) && shape.contours.length > 0)
       .map((shape) => ({

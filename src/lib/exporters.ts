@@ -1,7 +1,6 @@
 import JSZip from 'jszip';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
-import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import { useStudio } from '../store/studioStore';
 import { viewport } from './viewportBridge';
 import { downloadBlob, nextFrame, sanitizeFilename } from './utils';
@@ -353,19 +352,208 @@ export async function exportVideo(options: {
   }
 }
 
+function isObjectVisible(object: THREE.Object3D): boolean {
+  let current: THREE.Object3D | null = object;
+  while (current) {
+    if (!current.visible) return false;
+    current = current.parent;
+  }
+  return true;
+}
+
+type DrawableTextureImage = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
+
+async function textureToPng(texture: THREE.Texture | null | undefined): Promise<ArrayBuffer | null> {
+  const image = texture?.image as DrawableTextureImage | undefined;
+  if (!image) return null;
+  const width = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+  const height = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+  if (!width || !height) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, width, height);
+  try {
+    ctx.drawImage(image, 0, 0, width, height);
+  } catch {
+    return null;
+  }
+  const blob = await canvasToBlob(canvas, 'image/png');
+  return blob.arrayBuffer();
+}
+
+interface ObjTextureFile {
+  name: string;
+  data: ArrayBuffer;
+}
+
+/**
+ * OBJ cannot embed materials or textures. This writes a self-contained ZIP
+ * with the .obj mesh, a .mtl material library and every referenced PNG.
+ */
+async function exportObjZip(root: THREE.Object3D, filenameBase: string): Promise<string> {
+  root.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.isMesh && isObjectVisible(mesh)) meshes.push(mesh);
+  });
+  if (!meshes.length) throw new Error('No hay geometría visible para exportar.');
+
+  const materialNames = new Map<THREE.Material, string>();
+  const usedNames = new Set<string>();
+  const materialTexture = new Map<THREE.Material, string | null>();
+  const textureFiles: ObjTextureFile[] = [];
+  const textureCache = new Map<string, string>();
+
+  const materialName = (material: THREE.Material): string => {
+    const existing = materialNames.get(material);
+    if (existing) return existing;
+    const base = (material.name || 'material').replace(/[^A-Za-z0-9_.-]+/g, '_') || 'material';
+    let name = base;
+    let index = 1;
+    while (usedNames.has(name)) name = `${base}_${index++}`;
+    usedNames.add(name);
+    materialNames.set(material, name);
+    return name;
+  };
+
+  const allMaterials = new Set<THREE.Material>();
+  for (const mesh of meshes) {
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of list) allMaterials.add(material);
+  }
+
+  for (const material of allMaterials) {
+    const map = (material as THREE.MeshStandardMaterial).map;
+    if (!map) continue;
+    let name = textureCache.get(map.uuid) ?? null;
+    if (!name) {
+      const data = await textureToPng(map);
+      if (data) {
+        name = `texture_${textureFiles.length}.png`;
+        textureFiles.push({ name, data });
+        textureCache.set(map.uuid, name);
+      }
+    }
+    materialTexture.set(material, name);
+  }
+
+  const objLines: string[] = ['# 3D Logo Studio', `mtllib ${filenameBase}.mtl`];
+  const mtlLines: string[] = ['# 3D Logo Studio'];
+  let vertexOffset = 1;
+  let uvOffset = 1;
+  let normalOffset = 1;
+  let objectIndex = 0;
+
+  for (const mesh of meshes) {
+    const geometry = mesh.geometry;
+    const position = geometry.getAttribute('position');
+    if (!position) continue;
+    const normal = geometry.getAttribute('normal');
+    const uv = geometry.getAttribute('uv');
+    const index = geometry.index;
+    const materialList = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const groups = geometry.groups.length
+      ? geometry.groups
+      : [{ start: 0, count: position.count, materialIndex: 0 }];
+
+    objLines.push(`o mesh_${objectIndex++}`);
+    for (let i = 0; i < position.count; i++) {
+      const vertex = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+      objLines.push(`v ${vertex.x} ${vertex.y} ${vertex.z}`);
+    }
+    if (uv) {
+      for (let i = 0; i < uv.count; i++) objLines.push(`vt ${uv.getX(i)} ${uv.getY(i)}`);
+    }
+    if (normal) {
+      const normalMatrix = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+      for (let i = 0; i < normal.count; i++) {
+        const vector = new THREE.Vector3()
+          .fromBufferAttribute(normal, i)
+          .applyMatrix3(normalMatrix)
+          .normalize();
+        objLines.push(`vn ${vector.x} ${vector.y} ${vector.z}`);
+      }
+    }
+
+    const faceRef = (i: number): string => {
+      const v = vertexOffset + i;
+      if (uv && normal) return `${v}/${uvOffset + i}/${normalOffset + i}`;
+      if (uv) return `${v}/${uvOffset + i}`;
+      if (normal) return `${v}//${normalOffset + i}`;
+      return `${v}`;
+    };
+
+    for (const group of groups) {
+      const material = materialList[group.materialIndex ?? 0] ?? materialList[0];
+      if (!material) continue;
+      objLines.push(`usemtl ${materialName(material)}`);
+      const start = group.start;
+      const end = group.start + group.count;
+      if (index) {
+        for (let i = start; i < end; i += 3) {
+          objLines.push(
+            `f ${faceRef(index.getX(i))} ${faceRef(index.getX(i + 1))} ${faceRef(index.getX(i + 2))}`,
+          );
+        }
+      } else {
+        for (let i = start; i < end; i += 3) {
+          objLines.push(`f ${faceRef(i)} ${faceRef(i + 1)} ${faceRef(i + 2)}`);
+        }
+      }
+    }
+
+    vertexOffset += position.count;
+    uvOffset += uv?.count ?? 0;
+    normalOffset += normal?.count ?? 0;
+  }
+
+  for (const material of allMaterials) {
+    const standard = material as THREE.MeshStandardMaterial;
+    const color = standard.color ? standard.color.clone() : new THREE.Color(0xffffff);
+    color.convertLinearToSRGB();
+    const opacity = material.opacity ?? 1;
+    const metalness = standard.metalness ?? 0;
+    const roughness = standard.roughness ?? 0.5;
+    const specular = color.clone().multiplyScalar(Math.max(0.04, metalness));
+    mtlLines.push(`newmtl ${materialName(material)}`);
+    mtlLines.push(`Kd ${color.r.toFixed(4)} ${color.g.toFixed(4)} ${color.b.toFixed(4)}`);
+    mtlLines.push(`Ks ${specular.r.toFixed(4)} ${specular.g.toFixed(4)} ${specular.b.toFixed(4)}`);
+    mtlLines.push(`Ns ${Math.max(1, Math.round((1 - roughness) * 1000))}`);
+    mtlLines.push(`d ${opacity.toFixed(4)}`);
+    if (opacity < 0.999) mtlLines.push(`Tr ${(1 - opacity).toFixed(4)}`);
+    mtlLines.push('illum 2');
+    const textureName = materialTexture.get(material);
+    if (textureName) {
+      mtlLines.push(`map_Kd ${textureName}`);
+      if (material.transparent) mtlLines.push(`map_d ${textureName}`);
+    }
+    mtlLines.push('');
+  }
+
+  const zip = new JSZip();
+  zip.file(`${filenameBase}.obj`, objLines.join('\n'));
+  zip.file(`${filenameBase}.mtl`, mtlLines.join('\n'));
+  for (const file of textureFiles) zip.file(file.name, file.data);
+  const archive = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const filename = `${filenameBase}.zip`;
+  downloadBlob(archive, filename);
+  return filename;
+}
+
 export async function exportModel(format: 'glb' | 'gltf' | 'obj'): Promise<string> {
   const { logo } = viewport;
   if (!logo) throw new Error('No hay un objeto 3D para exportar.');
   const project = useStudio.getState().project;
-  viewport.applyTime?.(0);
+  viewport.applyTime?.(useStudio.getState().time);
   const clone = logo.clone(true);
-  const filenameBase = sanitizeFilename(project.name);
+  clone.updateMatrixWorld(true);
+  const filenameBase = `${sanitizeFilename(project.name)}-${timestamp()}`;
   if (format === 'obj') {
-    const text = new OBJExporter().parse(clone);
-    const blob = new Blob([text], { type: 'text/plain' });
-    const filename = `${filenameBase}-${timestamp()}.obj`;
-    downloadBlob(blob, filename);
-    return filename;
+    return exportObjZip(clone, filenameBase);
   }
   const exporter = new GLTFExporter();
   const result = await exporter.parseAsync(clone, {
@@ -377,10 +565,10 @@ export async function exportModel(format: 'glb' | 'gltf' | 'obj'): Promise<strin
   let filename: string;
   if (format === 'glb' && result instanceof ArrayBuffer) {
     blob = new Blob([result], { type: 'model/gltf-binary' });
-    filename = `${filenameBase}-${timestamp()}.glb`;
+    filename = `${filenameBase}.glb`;
   } else {
     blob = new Blob([JSON.stringify(result, null, 2)], { type: 'model/gltf+json' });
-    filename = `${filenameBase}-${timestamp()}.gltf`;
+    filename = `${filenameBase}.gltf`;
   }
   downloadBlob(blob, filename);
   return filename;

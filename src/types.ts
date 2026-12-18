@@ -11,6 +11,18 @@ export interface LogoShape {
   area?: number;
 }
 
+/**
+ * Rectangle of normalized shape space covered by the original image.
+ * Stored at import time so the picture stays aligned after the traced
+ * contours are re-centered and scaled.
+ */
+export interface UvRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface SourceData {
   name: string;
   kind: 'raster' | 'svg';
@@ -20,6 +32,8 @@ export interface SourceData {
   height: number;
   shapes: LogoShape[];
   palette: string[];
+  /** Original image rectangle in normalized shape space (UV 0..1). */
+  uvRect?: UvRect;
 }
 
 export type ExtrudeDirection = 'both' | 'front' | 'back';

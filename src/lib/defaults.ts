@@ -14,7 +14,7 @@ import type {
   VisibilitySettings,
 } from '../types';
 import { uid } from '../types';
-import { normalizeShapes } from './importer';
+import { normalizeShapesDetailed, svgUvRect, transformUvRect } from './uv';
 import { createMaterial } from './materials';
 
 export function defaultGeometry(): GeometrySettings {
@@ -136,7 +136,7 @@ export const SAMPLE_SVG = (() => {
   const path = (coords: Point[]) =>
     coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`).join(' ') + ' Z';
   const ring = (o: number, h: number) => `${path(hexagon(o))} ${path(hexagon(h))}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-112 -112 224 224">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="-112 -112 224 224">
   <path fill="#d9b66b" fill-rule="evenodd" d="${ring(100, 76)}"/>
   <path fill="#23262d" fill-rule="evenodd" d="${ring(58, 40)}"/>
   <path fill="#d9b66b" d="${path(hexagon(28))}"/>
@@ -155,7 +155,10 @@ export function createSampleSource(): SourceData {
     toShape('#23262d', [hexagon(58), hexagon(40)]),
     toShape('#d9b66b', [hexagon(28)]),
   ];
-  const shapes = normalizeShapes(raw).map((s, i) => ({
+  const normalized = normalizeShapesDetailed(raw);
+  const rawRect = svgUvRect(SAMPLE_SVG, 512, 512);
+  const uvRect = rawRect ? transformUvRect(rawRect, normalized.transform) : undefined;
+  const shapes = normalized.shapes.map((s, i) => ({
     ...s,
     area: [3200, 1400, 600][i] ?? 500,
   }));
@@ -169,6 +172,7 @@ export function createSampleSource(): SourceData {
     height: 512,
     shapes,
     palette: ['#d9b66b', '#23262d'],
+    uvRect,
   };
 }
 
