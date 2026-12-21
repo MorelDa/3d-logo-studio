@@ -8,6 +8,7 @@ import {
   Palette,
   RotateCcw,
   SlidersHorizontal,
+  Type,
 } from 'lucide-react';
 import type { ExportSettings, GeometrySettings, MaterialSettings, Vec3 } from '../types';
 import { useStudio } from '../store/studioStore';
@@ -23,7 +24,10 @@ export function RightPanel() {
   const update = useStudio((state) => state.update);
   const setLeftTab = useStudio((state) => state.setLeftTab);
   const setDialog = useStudio((state) => state.setDialog);
-  const { transform, geometry, material, twoFace, lighting, camera, visibility, exportSettings } = project;
+  const { transform, geometry, material, twoFace, text, textMaterials, lighting, camera, visibility, exportSettings } =
+    project;
+  const textMode = text.enabled;
+  const frontMaterial = textMode ? textMaterials.front : material;
 
   const patchTransform = (recipe: (draft: { position: Vec3; rotation: Vec3; scale: number }) => void) => {
     update('transform', (draft) => recipe(draft.transform), { coalesce: true });
@@ -38,7 +42,12 @@ export function RightPanel() {
     update(
       key,
       (draft) => {
-        const settings = target === 'front' ? draft.material : draft.twoFace.material;
+        const settings =
+          target === 'front'
+            ? draft.text.enabled
+              ? draft.textMaterials.front
+              : draft.material
+            : draft.twoFace.material;
         Object.assign(settings, patch);
         if (!('useSourceColors' in patch)) settings.presetId = 'custom';
       },
@@ -50,8 +59,10 @@ export function RightPanel() {
     const preset = MATERIAL_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
     update(`material-${target}-preset`, (draft) => {
-      if (target === 'front') draft.material = applyMaterialPreset(draft.material, preset);
-      else draft.twoFace.material = applyMaterialPreset(draft.twoFace.material, preset);
+      if (target === 'back') draft.twoFace.material = applyMaterialPreset(draft.twoFace.material, preset);
+      else if (draft.text.enabled) {
+        draft.textMaterials.front = applyMaterialPreset(draft.textMaterials.front, preset);
+      } else draft.material = applyMaterialPreset(draft.material, preset);
     });
   };
 
@@ -109,6 +120,24 @@ export function RightPanel() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+        {textMode && (
+          <div className="mx-3 mt-3 flex items-center gap-2 rounded-md border border-accent/30 bg-accent/[0.07] px-2.5 py-2">
+            <Type size={13} className="shrink-0 text-accent2" />
+            <div className="min-w-0 flex-1">
+              <p className="text-[10.5px] font-medium text-fg">Modo letras 3D activo</p>
+              <p className="text-[9px] leading-snug text-muted">
+                Tipografía, arco y acabados por superficie están en la pestaña Texto 3D.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline !h-6 shrink-0 !px-2 !text-[9.5px]"
+              onClick={() => setLeftTab('text')}
+            >
+              Abrir
+            </button>
+          </div>
+        )}
         <PanelSection
           title="Transformación"
           icon={<Move3d size={12} />}
@@ -163,37 +192,41 @@ export function RightPanel() {
               onChange={(depth) => patchGeometry('depth', depth)}
               defaultValue={0.26}
             />
-            <Slider
-              label="Grosor de contorno"
-              value={geometry.thickness}
-              min={-0.08}
-              max={0.12}
-              step={0.002}
-              hint="Contrae o expande los contornos. Los valores negativos afinan las formas."
-              onChange={(thickness) => patchGeometry('thickness', thickness)}
-              defaultValue={0}
-            />
-            <Slider
-              label="Separación de piezas"
-              value={geometry.spacing}
-              min={-0.25}
-              max={0.8}
-              step={0.01}
-              onChange={(spacing) => patchGeometry('spacing', spacing)}
-              defaultValue={0}
-            />
-            <Slider
-              label="Escala de formas"
-              value={geometry.scale}
-              min={0.4}
-              max={1.8}
-              step={0.01}
-              unit="×"
-              onChange={(scale) => patchGeometry('scale', scale)}
-              defaultValue={1}
-            />
+            {!textMode && (
+              <>
+                <Slider
+                  label="Grosor de contorno"
+                  value={geometry.thickness}
+                  min={-0.08}
+                  max={0.12}
+                  step={0.002}
+                  hint="Contrae o expande los contornos. Los valores negativos afinan las formas."
+                  onChange={(thickness) => patchGeometry('thickness', thickness)}
+                  defaultValue={0}
+                />
+                <Slider
+                  label="Separación de piezas"
+                  value={geometry.spacing}
+                  min={-0.25}
+                  max={0.8}
+                  step={0.01}
+                  onChange={(spacing) => patchGeometry('spacing', spacing)}
+                  defaultValue={0}
+                />
+                <Slider
+                  label="Escala de formas"
+                  value={geometry.scale}
+                  min={0.4}
+                  max={1.8}
+                  step={0.01}
+                  unit="×"
+                  onChange={(scale) => patchGeometry('scale', scale)}
+                  defaultValue={1}
+                />
+              </>
+            )}
 
-            {twoFace.enabled ? (
+            {!textMode && twoFace.enabled ? (
               <p className="rounded border border-line bg-panel2 px-2 py-1.5 text-[9.5px] leading-relaxed text-faint">
                 Con la cara trasera activa el cuerpo se centra en Z automáticamente para alinear el dorso.
               </p>
@@ -247,15 +280,17 @@ export function RightPanel() {
               </>
             )}
             <div className="divider" />
-            <Slider
-              label="Redondeo de esquinas"
-              value={geometry.cornerRounding}
-              min={0}
-              max={1}
-              step={0.01}
-              onChange={(value) => patchGeometry('cornerRounding', value)}
-              defaultValue={0}
-            />
+            {!textMode && (
+              <Slider
+                label="Redondeo de esquinas"
+                value={geometry.cornerRounding}
+                min={0}
+                max={1}
+                step={0.01}
+                onChange={(value) => patchGeometry('cornerRounding', value)}
+                defaultValue={0}
+              />
+            )}
             <Slider
               label="Detalle de curvas"
               value={geometry.detail}
@@ -276,14 +311,19 @@ export function RightPanel() {
               defaultValue={0}
             />
             <Toggle checked={geometry.smooth} onChange={(value) => patchGeometry('smooth', value)} label="Suavizar normales" />
+            {textMode && (
+              <p className="text-[9.5px] leading-relaxed text-faint">
+                El tamaño, espaciado, arco e inflado de las letras se ajustan en la pestaña Texto 3D.
+              </p>
+            )}
           </div>
         </PanelSection>
 
-        <PanelSection title="Material frontal" icon={<Palette size={12} />}>
+        <PanelSection title={textMode ? 'Material frontal (letras)' : 'Material frontal'} icon={<Palette size={12} />}>
           <div className="space-y-2.5">
             <Select
               label="Preset"
-              value={material.presetId}
+              value={frontMaterial.presetId}
               onChange={(presetId) => applyMaterial(presetId, 'front')}
               options={[
                 { value: 'custom', label: 'Personalizado' },
@@ -291,11 +331,15 @@ export function RightPanel() {
               ]}
             />
             <div className="grid grid-cols-2 gap-2">
-              <ColorField label="Color" value={material.color} onChange={(color) => patchMaterial({ color }, 'front')} />
+              <ColorField
+                label="Color"
+                value={frontMaterial.color}
+                onChange={(color) => patchMaterial({ color }, 'front')}
+              />
               <div>
                 <Slider
                   label="Opacidad"
-                  value={material.opacity}
+                  value={frontMaterial.opacity}
                   min={0}
                   max={1}
                   step={0.01}
@@ -304,101 +348,127 @@ export function RightPanel() {
                 />
               </div>
             </div>
-            <Slider label="Metalicidad" value={material.metalness} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ metalness: value }, 'front')} defaultValue={0.9} />
-            <Slider label="Rugosidad" value={material.roughness} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ roughness: value }, 'front')} defaultValue={0.25} />
-            <Slider label="Clearcoat" value={material.clearcoat} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ clearcoat: value }, 'front')} defaultValue={0.25} />
-            <Slider label="Transmisión" value={material.transmission} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ transmission: value }, 'front')} defaultValue={0} />
-            <Toggle
-              checked={material.useSourceColors}
-              onChange={(useSourceColors) => patchMaterial({ useSourceColors }, 'front')}
-              label="Colores originales del logotipo"
-            />
-            <Button variant="ghost" className="w-full" icon={<Palette size={12} />} onClick={() => setLeftTab('materials')}>
-              Abrir todos los ajustes de material
+            <Slider label="Metalicidad" value={frontMaterial.metalness} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ metalness: value }, 'front')} defaultValue={0.9} />
+            <Slider label="Rugosidad" value={frontMaterial.roughness} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ roughness: value }, 'front')} defaultValue={0.25} />
+            <Slider label="Clearcoat" value={frontMaterial.clearcoat} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ clearcoat: value }, 'front')} defaultValue={0.25} />
+            <Slider label="Transmisión" value={frontMaterial.transmission} min={0} max={1} step={0.01} onChange={(value) => patchMaterial({ transmission: value }, 'front')} defaultValue={0} />
+            {!textMode && (
+              <Toggle
+                checked={material.useSourceColors}
+                onChange={(useSourceColors) => patchMaterial({ useSourceColors }, 'front')}
+                label="Colores originales del logotipo"
+              />
+            )}
+            <Button
+              variant="ghost"
+              className="w-full"
+              icon={<Palette size={12} />}
+              onClick={() => setLeftTab(textMode ? 'text' : 'materials')}
+            >
+              {textMode ? 'Abrir estudio de letras' : 'Abrir todos los ajustes de material'}
             </Button>
           </div>
         </PanelSection>
 
-        <PanelSection title="Cara trasera" icon={<Box size={12} />} defaultOpen={false}>
-          <div className="space-y-2.5">
-            <Toggle
-              checked={twoFace.enabled}
-              onChange={(enabled) =>
-                update('two-face-toggle', (draft) => {
-                  draft.twoFace.enabled = enabled;
-                })
-              }
-              label="Activar cara trasera"
-            />
-            {twoFace.enabled && (
-              <>
-                <Toggle
-                  checked={twoFace.useDifferentBack}
-                  onChange={(value) =>
-                    update('two-face-different', (draft) => {
-                      draft.twoFace.useDifferentBack = value;
-                    })
-                  }
-                  label="Diseño trasero distinto"
-                />
-                <Toggle
-                  checked={twoFace.mirror}
-                  onChange={(value) =>
-                    update('two-face-mirror', (draft) => {
-                      draft.twoFace.mirror = value;
-                    })
-                  }
-                  label="Espejar horizontalmente"
-                />
-                <Slider
-                  label="Rotación extra"
-                  value={twoFace.rotation}
-                  min={-180}
-                  max={180}
-                  step={1}
-                  unit={DEG}
-                  onChange={(value) =>
-                    update('two-face-rotation', (draft) => void (draft.twoFace.rotation = value), { coalesce: true })
-                  }
-                  defaultValue={0}
-                />
-                <div className="divider" />
-                <Select
-                  label="Material trasero"
-                  value={twoFace.material.presetId}
-                  onChange={(presetId) => applyMaterial(presetId, 'back')}
-                  options={[
-                    { value: 'custom', label: 'Personalizado' },
-                    ...MATERIAL_PRESETS.map((preset) => ({ value: preset.id, label: preset.name })),
-                  ]}
-                />
-                <ColorField
-                  label="Color trasero"
-                  value={twoFace.material.color}
-                  onChange={(color) => patchMaterial({ color }, 'back')}
-                />
-                <Slider
-                  label="Metalicidad trasera"
-                  value={twoFace.material.metalness}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  onChange={(value) => patchMaterial({ metalness: value }, 'back')}
-                  defaultValue={0.9}
-                />
-                <Slider
-                  label="Rugosidad trasera"
-                  value={twoFace.material.roughness}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  onChange={(value) => patchMaterial({ roughness: value }, 'back')}
-                  defaultValue={0.25}
-                />
-              </>
-            )}
-          </div>
-        </PanelSection>
+        {textMode ? (
+          <PanelSection title="Cara trasera y superficies" icon={<Box size={12} />} defaultOpen={false}>
+            <div className="space-y-2.5">
+              <p className="text-[9.5px] leading-relaxed text-faint">
+                En modo letras 3D, el frente, el bisel, el lateral y el dorso tienen acabados independientes. El
+                logotipo importado se conserva para cuando desactives el modo letras.
+              </p>
+              <Button
+                variant="outline"
+                className="w-full"
+                icon={<Type size={12} />}
+                onClick={() => setLeftTab('text')}
+              >
+                Editar acabados por superficie
+              </Button>
+            </div>
+          </PanelSection>
+        ) : (
+          <PanelSection title="Cara trasera" icon={<Box size={12} />} defaultOpen={false}>
+            <div className="space-y-2.5">
+              <Toggle
+                checked={twoFace.enabled}
+                onChange={(enabled) =>
+                  update('two-face-toggle', (draft) => {
+                    draft.twoFace.enabled = enabled;
+                  })
+                }
+                label="Activar cara trasera"
+              />
+              {twoFace.enabled && (
+                <>
+                  <Toggle
+                    checked={twoFace.useDifferentBack}
+                    onChange={(value) =>
+                      update('two-face-different', (draft) => {
+                        draft.twoFace.useDifferentBack = value;
+                      })
+                    }
+                    label="Diseño trasero distinto"
+                  />
+                  <Toggle
+                    checked={twoFace.mirror}
+                    onChange={(value) =>
+                      update('two-face-mirror', (draft) => {
+                        draft.twoFace.mirror = value;
+                      })
+                    }
+                    label="Espejar horizontalmente"
+                  />
+                  <Slider
+                    label="Rotación extra"
+                    value={twoFace.rotation}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    unit={DEG}
+                    onChange={(value) =>
+                      update('two-face-rotation', (draft) => void (draft.twoFace.rotation = value), { coalesce: true })
+                    }
+                    defaultValue={0}
+                  />
+                  <div className="divider" />
+                  <Select
+                    label="Material trasero"
+                    value={twoFace.material.presetId}
+                    onChange={(presetId) => applyMaterial(presetId, 'back')}
+                    options={[
+                      { value: 'custom', label: 'Personalizado' },
+                      ...MATERIAL_PRESETS.map((preset) => ({ value: preset.id, label: preset.name })),
+                    ]}
+                  />
+                  <ColorField
+                    label="Color trasero"
+                    value={twoFace.material.color}
+                    onChange={(color) => patchMaterial({ color }, 'back')}
+                  />
+                  <Slider
+                    label="Metalicidad trasera"
+                    value={twoFace.material.metalness}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(value) => patchMaterial({ metalness: value }, 'back')}
+                    defaultValue={0.9}
+                  />
+                  <Slider
+                    label="Rugosidad trasera"
+                    value={twoFace.material.roughness}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={(value) => patchMaterial({ roughness: value }, 'back')}
+                    defaultValue={0.25}
+                  />
+                </>
+              )}
+            </div>
+          </PanelSection>
+        )}
 
         <PanelSection title="Iluminación y fondo" icon={<Lightbulb size={12} />} defaultOpen={false}>
           <div className="space-y-2.5">

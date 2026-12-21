@@ -9,6 +9,8 @@ import type {
   Point,
   Project,
   SourceData,
+  TextMaterials,
+  TextSettings,
   TransformSettings,
   TwoFaceSettings,
   VisibilitySettings,
@@ -55,6 +57,61 @@ export function defaultTwoFace(material: MaterialSettings): TwoFaceSettings {
     mirror: false,
     rotation: 0,
     material: { ...material, color: '#9aa4ae', presetId: 'silver', useSourceColors: false },
+  };
+}
+
+export function defaultText(): TextSettings {
+  return {
+    enabled: false,
+    content: 'LETRAS 3D',
+    fontId: 'anton',
+    customFont: null,
+    size: 0.9,
+    letterSpacing: 0.015,
+    lineHeight: 1.02,
+    align: 'center',
+    curve: 0,
+    inflate: 0,
+  };
+}
+
+export function defaultTextMaterials(): TextMaterials {
+  return {
+    front: createMaterial({
+      presetId: 'gold',
+      color: '#e7c15f',
+      metalness: 0.96,
+      roughness: 0.18,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.45,
+    }),
+    bevel: createMaterial({
+      presetId: 'gold',
+      color: '#fff0bd',
+      metalness: 1,
+      roughness: 0.08,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.75,
+    }),
+    side: createMaterial({
+      presetId: 'bronze',
+      color: '#8c5a22',
+      metalness: 1,
+      roughness: 0.3,
+      clearcoat: 0.2,
+      envMapIntensity: 1.15,
+    }),
+    back: createMaterial({
+      presetId: 'obsidian',
+      color: '#171a20',
+      metalness: 0.55,
+      roughness: 0.28,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.1,
+    }),
   };
 }
 
@@ -114,6 +171,8 @@ export function createEmptyProject(name = 'Proyecto sin título'): Project {
     geometry: defaultGeometry(),
     material,
     twoFace: defaultTwoFace(material),
+    text: defaultText(),
+    textMaterials: defaultTextMaterials(),
     transform: defaultTransform(),
     lighting: defaultLighting(),
     camera: defaultCamera(),

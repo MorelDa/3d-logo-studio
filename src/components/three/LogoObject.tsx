@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { MaterialSettings, SourceData } from '../../types';
+import type { MaterialSettings, TextMaterials } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import {
   buildBackGeometry,
   buildFrontGeometry,
   disposeBuiltLogo,
   type BuiltLogo,
+  type GeometryLayer,
 } from '../../lib/geometry';
+import { buildTextGeometry } from '../../lib/textGeometry';
+import { loadTextFont } from '../../lib/fonts';
 import { createFaceMaterial, createThreeMaterial, updateThreeMaterial } from '../../lib/threeMaterial';
 import { evaluateOffsets } from '../../lib/animations';
 import { viewport } from '../../lib/viewportBridge';
@@ -41,7 +44,28 @@ const EMPTY_TEXTURES: TextureState = {
   sideBack: null,
 };
 
-function sourceHasAlpha(source: SourceData | null): boolean {
+interface TextTextureState {
+  front: THREE.Texture | null;
+  bevel: THREE.Texture | null;
+  side: THREE.Texture | null;
+  back: THREE.Texture | null;
+}
+
+const EMPTY_TEXT_TEXTURES: TextTextureState = {
+  front: null,
+  bevel: null,
+  side: null,
+  back: null,
+};
+
+function disposeTextTextures(textures: TextTextureState) {
+  textures.front?.dispose();
+  textures.bevel?.dispose();
+  textures.side?.dispose();
+  textures.back?.dispose();
+}
+
+function sourceHasAlpha(source: { kind: string; mime: string } | null): boolean {
   if (!source) return false;
   if (source.kind === 'svg') return true;
   const mime = source.mime.toLowerCase();
@@ -64,14 +88,14 @@ function renderParts(
 }
 
 /**
- * Builds the real extruded logo geometry, owns its materials and applies the
- * keyframed pose. Geometry is rebuilt on a short debounce so dragging sliders
- * stays responsive; materials are rebuilt separately so colour tweaks do not
- * pay the tessellation cost.
+ * Builds the real extruded logo or 3D text geometry, owns its materials and
+ * applies the keyframed pose. Geometry is rebuilt on a short debounce so
+ * dragging sliders stays responsive; materials are rebuilt separately so
+ * colour tweaks do not pay the tessellation cost.
  */
 export function LogoObject() {
   const project = useStudio((state) => state.project);
-  const { sources, geometry, material, twoFace, visibility } = project;
+  const { sources, geometry, material, twoFace, text, textMaterials, visibility } = project;
   const backSource = twoFace.useDifferentBack && sources.back ? sources.back : sources.front;
 
   const groupRef = useRef<THREE.Group>(null);
@@ -79,13 +103,28 @@ export function LogoObject() {
   const builtRef = useRef(built);
   builtRef.current = built;
 
+  const [textBuilt, setTextBuilt] = useState<BuiltLogo>(EMPTY_LOGO);
+  const textBuiltRef = useRef(textBuilt);
+  textBuiltRef.current = textBuilt;
+
   const [textures, setTextures] = useState<TextureState>(EMPTY_TEXTURES);
+  const [textTextures, setTextTextures] = useState<TextTextureState>(EMPTY_TEXT_TEXTURES);
 
   /* ---------------------------------------------------------------- */
-  /* Geometry                                                          */
+  /* Logo geometry                                                     */
   /* ---------------------------------------------------------------- */
 
   useEffect(() => {
+    if (text.enabled) {
+      setBuilt((previous) => {
+        if (!previous.front.parts.length && !previous.back.parts.length) return previous;
+        disposeBuiltLogo(previous.front);
+        disposeBuiltLogo(previous.back);
+        return { front: EMPTY_LOGO, back: EMPTY_LOGO };
+      });
+      return;
+    }
+
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
@@ -124,20 +163,77 @@ export function LogoObject() {
     twoFace.mirror,
     twoFace.rotation,
     twoFace.material.useSourceColors,
+    text.enabled,
   ]);
+
+  /* ---------------------------------------------------------------- */
+  /* Text geometry                                                     */
+  /* ---------------------------------------------------------------- */
+
+  useEffect(() => {
+    if (!text.enabled) {
+      setTextBuilt((previous) => {
+        if (!previous.parts.length) return previous;
+        disposeBuiltLogo(previous);
+        return EMPTY_LOGO;
+      });
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        let built: BuiltLogo | null = null;
+        try {
+          const font = await loadTextFont(text.fontId, text.customFont);
+          if (cancelled) return;
+          built = buildTextGeometry(text, geometry, font);
+        } catch (error) {
+          console.warn('[3D Logo Studio] No se pudo cargar la fuente del texto', error);
+          try {
+            const fallback = await loadTextFont('anton', null);
+            if (cancelled) return;
+            built = buildTextGeometry(text, geometry, fallback);
+          } catch (fallbackError) {
+            console.warn('[3D Logo Studio] No se pudo construir el texto', fallbackError);
+            return;
+          }
+        }
+        if (!built) return;
+        if (cancelled) {
+          disposeBuiltLogo(built);
+          return;
+        }
+        setTextBuilt((previous) => {
+          disposeBuiltLogo(previous);
+          return built;
+        });
+      })();
+    }, 110);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [text, geometry]);
 
   useEffect(() => {
     return () => {
       disposeBuiltLogo(builtRef.current.front);
       disposeBuiltLogo(builtRef.current.back);
+      disposeBuiltLogo(textBuiltRef.current);
     };
   }, []);
 
   /* ---------------------------------------------------------------- */
-  /* Textures                                                          */
+  /* Logo textures                                                     */
   /* ---------------------------------------------------------------- */
 
   useEffect(() => {
+    if (text.enabled) {
+      setTextures(EMPTY_TEXTURES);
+      return;
+    }
     let cancelled = false;
     const loader = new THREE.TextureLoader();
 
@@ -184,7 +280,13 @@ export function LogoObject() {
     return () => {
       cancelled = true;
     };
-  }, [sources.front?.dataUrl, backSource?.dataUrl, material.mapDataUrl, twoFace.material.mapDataUrl]);
+  }, [
+    sources.front?.dataUrl,
+    backSource?.dataUrl,
+    material.mapDataUrl,
+    twoFace.material.mapDataUrl,
+    text.enabled,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -208,7 +310,82 @@ export function LogoObject() {
   }, [textures, material.mapRepeat, twoFace.material.mapRepeat]);
 
   /* ---------------------------------------------------------------- */
-  /* Materials                                                         */
+  /* Text textures                                                     */
+  /* ---------------------------------------------------------------- */
+
+  useEffect(() => {
+    if (!text.enabled) {
+      setTextTextures(EMPTY_TEXT_TEXTURES);
+      return;
+    }
+
+    let cancelled = false;
+    const loader = new THREE.TextureLoader();
+    const load = async (url: string | null): Promise<THREE.Texture | null> => {
+      if (!url) return null;
+      try {
+        const texture = await loader.loadAsync(url);
+        if (cancelled) {
+          texture.dispose();
+          return null;
+        }
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.wrapT = THREE.RepeatWrapping;
+        texture.anisotropy = 8;
+        return texture;
+      } catch (error) {
+        console.warn('[3D Logo Studio] No se pudo cargar la textura del texto', error);
+        return null;
+      }
+    };
+
+    Promise.all([
+      load(textMaterials.front.mapDataUrl),
+      load(textMaterials.bevel.mapDataUrl),
+      load(textMaterials.side.mapDataUrl),
+      load(textMaterials.back.mapDataUrl),
+    ]).then(([front, bevel, side, back]) => {
+      if (cancelled) {
+        front?.dispose();
+        bevel?.dispose();
+        side?.dispose();
+        back?.dispose();
+        return;
+      }
+      setTextTextures({ front, bevel, side, back });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    text.enabled,
+    textMaterials.front.mapDataUrl,
+    textMaterials.bevel.mapDataUrl,
+    textMaterials.side.mapDataUrl,
+    textMaterials.back.mapDataUrl,
+  ]);
+
+  useEffect(() => {
+    return () => disposeTextTextures(textTextures);
+  }, [textTextures]);
+
+  useEffect(() => {
+    const setRepeat = (texture: THREE.Texture | null, repeat: number) => {
+      if (!texture) return;
+      texture.repeat.setScalar(Math.max(0.01, repeat));
+      texture.needsUpdate = true;
+    };
+    setRepeat(textTextures.front, textMaterials.front.mapRepeat);
+    setRepeat(textTextures.bevel, textMaterials.bevel.mapRepeat);
+    setRepeat(textTextures.side, textMaterials.side.mapRepeat);
+    setRepeat(textTextures.back, textMaterials.back.mapRepeat);
+    viewport.invalidate?.();
+  }, [textTextures, textMaterials]);
+
+  /* ---------------------------------------------------------------- */
+  /* Logo materials                                                    */
   /* ---------------------------------------------------------------- */
 
   const backSettings = twoFace.material;
@@ -276,8 +453,64 @@ export function LogoObject() {
     };
   }, [materialSet]);
 
-  const materialsRef = useRef<MaterialEntry[]>(materialSet.entries);
-  materialsRef.current = materialSet.entries;
+  /* ---------------------------------------------------------------- */
+  /* Text materials                                                    */
+  /* ---------------------------------------------------------------- */
+
+  const textMaterialSet = useMemo(() => {
+    const make = (
+      settings: MaterialSettings,
+      map: THREE.Texture | null,
+      name: string,
+    ): MaterialEntry => {
+      const instance = createThreeMaterial(settings, {
+        color: settings.color,
+        map,
+        bump: geometry.relief > 0,
+      });
+      if (geometry.relief > 0) instance.bumpScale = 0.004 + geometry.relief * 0.03;
+      instance.name = `text-${name}`;
+      return { settings, material: instance };
+    };
+
+    const entries: MaterialEntry[] = [];
+    const byLayer = new Map<GeometryLayer, THREE.Material>();
+    const add = (
+      layer: GeometryLayer,
+      settings: MaterialSettings,
+      map: THREE.Texture | null,
+      name: string,
+    ) => {
+      const entry = make(settings, map, name);
+      entries.push(entry);
+      byLayer.set(layer, entry.material);
+    };
+
+    add('face', textMaterials.front, textTextures.front, 'front');
+    add('backFace', textMaterials.back, textTextures.back, 'back');
+    add('bevel', textMaterials.bevel, textTextures.bevel, 'bevel');
+    add('side', textMaterials.side, textTextures.side, 'side');
+
+    const fallbackMaterial = entries[0].material;
+    const frontRender = textBuilt.parts
+      .filter((part) => part.layer !== 'backFace')
+      .map((part) => ({ part, material: byLayer.get(part.layer) ?? fallbackMaterial }));
+    const backRender = textBuilt.parts
+      .filter((part) => part.layer === 'backFace')
+      .map((part) => ({ part, material: byLayer.get('backFace') ?? fallbackMaterial }));
+
+    return { entries, frontRender, backRender };
+  }, [textBuilt, textMaterials, textTextures, geometry.relief]);
+
+  useEffect(() => {
+    return () => {
+      for (const entry of textMaterialSet.entries) entry.material.dispose();
+    };
+  }, [textMaterialSet]);
+
+  const activeEntries = text.enabled ? textMaterialSet.entries : materialSet.entries;
+  const materialsRef = useRef<MaterialEntry[]>(activeEntries);
+  materialsRef.current = activeEntries;
 
   /* ---------------------------------------------------------------- */
   /* Pose & viewport bridge                                            */
@@ -327,28 +560,57 @@ export function LogoObject() {
 
   return (
     <group ref={groupRef}>
-      <group visible={visibility.front}>
-        {materialSet.frontRender.map(({ part, material: meshMaterial }, index) => (
-          <mesh
-            key={`front-${part.layer}-${index}`}
-            geometry={part.geometry}
-            material={meshMaterial}
-            castShadow
-            receiveShadow
-          />
-        ))}
-      </group>
-      <group visible={twoFace.enabled && visibility.back}>
-        {materialSet.backRender.map(({ part, material: meshMaterial }, index) => (
-          <mesh
-            key={`back-${part.layer}-${index}`}
-            geometry={part.geometry}
-            material={meshMaterial}
-            castShadow
-            receiveShadow
-          />
-        ))}
-      </group>
+      {text.enabled ? (
+        <>
+          <group visible={visibility.front}>
+            {textMaterialSet.frontRender.map(({ part, material: meshMaterial }, index) => (
+              <mesh
+                key={`text-${part.layer}-${index}`}
+                geometry={part.geometry}
+                material={meshMaterial}
+                castShadow
+                receiveShadow
+              />
+            ))}
+          </group>
+          <group visible={visibility.back}>
+            {textMaterialSet.backRender.map(({ part, material: meshMaterial }, index) => (
+              <mesh
+                key={`text-back-${part.layer}-${index}`}
+                geometry={part.geometry}
+                material={meshMaterial}
+                castShadow
+                receiveShadow
+              />
+            ))}
+          </group>
+        </>
+      ) : (
+        <>
+          <group visible={visibility.front}>
+            {materialSet.frontRender.map(({ part, material: meshMaterial }, index) => (
+              <mesh
+                key={`front-${part.layer}-${index}`}
+                geometry={part.geometry}
+                material={meshMaterial}
+                castShadow
+                receiveShadow
+              />
+            ))}
+          </group>
+          <group visible={twoFace.enabled && visibility.back}>
+            {materialSet.backRender.map(({ part, material: meshMaterial }, index) => (
+              <mesh
+                key={`back-${part.layer}-${index}`}
+                geometry={part.geometry}
+                material={meshMaterial}
+                castShadow
+                receiveShadow
+              />
+            ))}
+          </group>
+        </>
+      )}
     </group>
   );
 }

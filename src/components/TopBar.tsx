@@ -4,6 +4,7 @@ import {
   Cpu,
   Download,
   FolderOpen,
+  Image as ImageIcon,
   Loader2,
   Redo2,
   Settings,
@@ -11,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useStudio } from '../store/studioStore';
+import { exportStillImage } from '../lib/exporters';
 import { Button, IconButton } from './ui';
 
 function timeLabel(timestamp: number | null): string {
@@ -37,10 +39,40 @@ export function TopBar() {
   const setImportTarget = useStudio((state) => state.setImportTarget);
 
   const [name, setName] = useState(project.name);
+  const [pngBusy, setPngBusy] = useState(false);
 
   useEffect(() => {
     setName(project.name);
   }, [project.name, project.id]);
+
+  /** Descarga directa de un PNG estático del objeto actual, sin tocar animación. */
+  const exportPngNow = async () => {
+    if (pngBusy) return;
+    const state = useStudio.getState();
+    const current = state.project;
+    if (!current.sources.front && !current.text.enabled) {
+      state.pushToast('No hay ningún logotipo ni texto 3D para exportar.', 'error');
+      return;
+    }
+    setPngBusy(true);
+    state.pause();
+    const es = current.exportSettings;
+    try {
+      const filename = await exportStillImage({
+        format: 'png',
+        width: es.width,
+        height: es.height,
+        transparent: es.transparent,
+        backgroundColor: es.backgroundColor,
+        time: state.time,
+      });
+      state.pushToast(`PNG exportado: ${filename}`, 'success');
+    } catch (err) {
+      state.pushToast(err instanceof Error ? err.message : 'No se pudo exportar el PNG.', 'error');
+    } finally {
+      setPngBusy(false);
+    }
+  };
 
   const commitName = () => {
     const trimmed = name.trim();
@@ -152,6 +184,15 @@ export function TopBar() {
           title="Importar logotipo 2D (Ctrl+I)"
         >
           Importar
+        </Button>
+        <Button
+          variant="outline"
+          icon={pngBusy ? <Loader2 size={13} className="animate-spin" /> : <ImageIcon size={13} />}
+          onClick={() => void exportPngNow()}
+          disabled={pngBusy}
+          title="Descargar PNG estático del objeto actual, sin animación"
+        >
+          {pngBusy ? 'PNG…' : 'PNG'}
         </Button>
         <Button variant="accent" icon={<Download size={13} />} onClick={() => setDialog('export')} title="Exportar vídeo, imágenes o modelos (Ctrl+E)">
           Exportar

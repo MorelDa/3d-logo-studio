@@ -4,7 +4,7 @@ import type { GeometrySettings, LogoShape, Point, SourceData, UvRect } from '../
 import { degToRad } from './utils';
 import { resolveUvRect } from './uv';
 
-export type GeometryLayer = 'face' | 'side';
+export type GeometryLayer = 'face' | 'backFace' | 'bevel' | 'side';
 
 export interface GeometryPart {
   geometry: THREE.BufferGeometry;
@@ -52,7 +52,7 @@ function chaikin(points: Point[], iterations: number, t: number): Point[] {
   return pts;
 }
 
-function offsetPolygon(points: Point[], amount: number): Point[] {
+export function offsetPolygon(points: Point[], amount: number): Point[] {
   if (Math.abs(amount) < 1e-6 || points.length < 3) return points;
   const out: Point[] = [];
   const n = points.length;
@@ -151,7 +151,7 @@ function shapeToThreeShape(
   return { shape: shape3, center, scale };
 }
 
-function smoothNormals(geometry: THREE.BufferGeometry) {
+export function smoothNormals(geometry: THREE.BufferGeometry) {
   const normal = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
   const position = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   if (!normal || !position) return;

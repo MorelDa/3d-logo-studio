@@ -1,4 +1,4 @@
-import type { Project, SourceData } from '../types';
+import type { Project, SourceData, Vec3 } from '../types';
 import { createEmptyProject } from './defaults';
 import { downloadBlob, sanitizeFilename } from './utils';
 import { isValidUvRect } from './uv';
@@ -93,6 +93,20 @@ function normalizeSource(source: unknown): SourceData | null {
   };
 }
 
+function normalizeCamera(candidate: Project['camera'] | undefined, base: Project['camera']): Project['camera'] {
+  const next = { ...base, ...(candidate ?? {}) };
+  const vec3 = (value: unknown, fallback: Vec3): Vec3 =>
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))
+      ? [value[0], value[1], value[2]]
+      : fallback;
+  next.position = vec3(next.position, base.position);
+  next.target = vec3(next.target, base.target);
+  if (!Number.isFinite(next.fov) || next.fov < 10 || next.fov > 120) next.fov = base.fov;
+  return next;
+}
+
 export function normalizeProject(input: unknown): Project | null {
   if (!input || typeof input !== 'object') return null;
   const candidate = input as Partial<Project> & Record<string, unknown>;
@@ -117,6 +131,27 @@ export function normalizeProject(input: unknown): Project | null {
       ...(candidate.twoFace ?? {}),
       material: { ...base.twoFace.material, ...(candidate.twoFace?.material ?? {}) },
     },
+    text: {
+      ...base.text,
+      ...(candidate.text ?? {}),
+      enabled: candidate.text?.enabled === true,
+      customFont:
+        candidate.text?.customFont &&
+        typeof candidate.text.customFont.dataUrl === 'string' &&
+        typeof candidate.text.customFont.name === 'string'
+          ? {
+              id: candidate.text.customFont.id ?? 'custom-font',
+              name: candidate.text.customFont.name,
+              dataUrl: candidate.text.customFont.dataUrl,
+            }
+          : null,
+    },
+    textMaterials: {
+      front: { ...base.textMaterials.front, ...(candidate.textMaterials?.front ?? {}) },
+      bevel: { ...base.textMaterials.bevel, ...(candidate.textMaterials?.bevel ?? {}) },
+      side: { ...base.textMaterials.side, ...(candidate.textMaterials?.side ?? {}) },
+      back: { ...base.textMaterials.back, ...(candidate.textMaterials?.back ?? {}) },
+    },
     transform: { ...base.transform, ...(candidate.transform ?? {}) },
     lighting: {
       ...base.lighting,
@@ -126,7 +161,7 @@ export function normalizeProject(input: unknown): Project | null {
         ...(candidate.lighting?.background ?? {}),
       },
     },
-    camera: { ...base.camera, ...(candidate.camera ?? {}) },
+    camera: normalizeCamera(candidate.camera, base.camera),
     visibility: { ...base.visibility, ...(candidate.visibility ?? {}) },
     animation: {
       ...base.animation,

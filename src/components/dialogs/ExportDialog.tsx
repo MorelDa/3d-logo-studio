@@ -148,12 +148,14 @@ export function ExportDialog() {
   const exportSettings = project.exportSettings;
   const duration = project.animation.duration;
   const tracksCount = project.animation.tracks.length;
-  const hasSource = !!project.sources.front;
+  const textMode = project.text.enabled;
+  const hasAnimation = tracksCount > 0;
+  const hasContent = !!project.sources.front || textMode;
   const update = useStudio((state) => state.update);
   const setDialog = useStudio((state) => state.setDialog);
   const pushToast = useStudio((state) => state.pushToast);
 
-  const [tab, setTab] = useState<ExportTab>('video');
+  const [tab, setTab] = useState<ExportTab>('image');
   const [resPreset, setResPreset] = useState<ResId>(() => matchPreset(exportSettings.width, exportSettings.height));
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ value: number; label: string } | null>(null);
@@ -171,7 +173,16 @@ export function ExportDialog() {
       return;
     }
     cancelRef.current = false;
-    const current = useStudio.getState().project.exportSettings;
+    const state = useStudio.getState();
+    const current = state.project.exportSettings;
+    const currentProject = state.project;
+    const stillFirst = currentProject.text.enabled || currentProject.animation.tracks.length === 0;
+    setTab(stillFirst ? 'image' : 'video');
+    if (stillFirst && currentProject.text.enabled && current.imageFormat !== 'png') {
+      state.update('export-settings', (draft) => {
+        draft.exportSettings.imageFormat = 'png';
+      });
+    }
     setResPreset(matchPreset(current.width, current.height));
     setBusy(false);
     setProgress(null);
@@ -327,9 +338,16 @@ export function ExportDialog() {
     setTab('sequence');
   };
 
+  const goImage = () => {
+    setError(null);
+    setErrorKind(null);
+    setDone(null);
+    setTab('image');
+  };
+
   const tabOptions: { value: ExportTab; label: ReactNode; title?: string }[] = [
+    { value: 'image', label: <span className="flex items-center gap-1.5"><ImageIcon size={12} /> Imagen / PNG</span>, title: 'Exportar una imagen PNG o JPG del fotograma actual (no requiere animación)' },
     { value: 'video', label: <span className="flex items-center gap-1.5"><Film size={12} /> Vídeo</span>, title: 'Exportar vídeo WebM/MP4' },
-    { value: 'image', label: <span className="flex items-center gap-1.5"><ImageIcon size={12} /> Imagen</span>, title: 'Exportar una imagen del fotograma actual' },
     { value: 'sequence', label: <span className="flex items-center gap-1.5"><Images size={12} /> Secuencia PNG</span>, title: 'Exportar todos los fotogramas en un ZIP' },
     { value: 'model', label: <span className="flex items-center gap-1.5"><Box size={12} /> Modelo 3D</span>, title: 'Exportar GLB, GLTF u OBJ' },
   ];
@@ -345,7 +363,7 @@ export function ExportDialog() {
       open={open}
       onClose={close}
       title="Exportar"
-      subtitle="Vídeo con transparencia real, imágenes, secuencias PNG o modelos 3D. Todo se procesa en tu navegador."
+      subtitle="PNG estático, vídeo con transparencia real, secuencias y modelos 3D. Todo se procesa en tu navegador."
       icon={<Download size={15} />}
       width="max-w-[720px]"
       footer={
@@ -368,9 +386,17 @@ export function ExportDialog() {
       <div className="space-y-4 px-5 py-4">
         <Segmented value={tab} options={tabOptions} onChange={(value) => { if (!busy) { setTab(value); setDone(null); } }} />
 
-        {!hasSource && (
+        {!hasContent && (
           <Notice tone="warning" icon={<AlertTriangle size={13} />}>
-            No hay ningún logotipo en el proyecto. Importa una imagen (PNG, JPG, WEBP o SVG) antes de exportar.
+            No hay ningún logotipo ni texto 3D activo en el proyecto. Activa el modo letras 3D o importa una imagen (PNG,
+            JPG, WEBP o SVG) antes de exportar.
+          </Notice>
+        )}
+
+        {textMode && !hasAnimation && (
+          <Notice tone="accent" icon={<ImageIcon size={13} />}>
+            <span className="font-semibold">Tus letras 3D están listas para exportar en PNG.</span> No necesitas añadir
+            animación ni pistas: se descargará una imagen PNG estática de las letras tal como se ven en el visor.
           </Notice>
         )}
 
@@ -586,8 +612,13 @@ export function ExportDialog() {
 
             {tracksCount === 0 && (
               <Notice tone="neutral" icon={<Info size={13} />}>
-                No hay pistas de animación: el vídeo tendrá la pose estática durante {duration.toFixed(1)} s. Aplica una
-                animación desde el panel «Animaciones» para dar movimiento al logotipo.
+                <span className="font-semibold">No hay pistas de animación:</span> el vídeo tendrá la pose estática durante{' '}
+                {duration.toFixed(1)} s. Si solo quieres una imagen fija, exporta un PNG estático sin añadir animación.
+                <div className="mt-2">
+                  <Button variant="accent" icon={<ImageIcon size={12} />} onClick={goImage}>
+                    Exportar PNG estático
+                  </Button>
+                </div>
               </Notice>
             )}
 
@@ -610,6 +641,12 @@ export function ExportDialog() {
         {/* ------------------------------------------------------------ */}
         {tab === 'image' && (
           <div className="space-y-4">
+            {tracksCount === 0 && (
+              <Notice tone="accent" icon={<CheckCircle2 size={13} />}>
+                <span className="font-semibold">Sin animación: exportación estática lista.</span> Esta pestaña genera un
+                PNG (o JPG) en el instante actual sin necesidad de pistas ni keyframes.
+              </Notice>
+            )}
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-4">
                 <div>
@@ -675,13 +712,16 @@ export function ExportDialog() {
                   )}
                 </div>
                 <Notice tone="neutral" icon={<Info size={13} />}>
-                  Se renderiza el fotograma actual del timeline (t = {currentTime.toFixed(2)} s). Mueve el cabezal o pausa
-                  en el instante que quieras antes de exportar.
+                  {tracksCount === 0
+                    ? `Se renderiza la pose actual del objeto (t = ${currentTime.toFixed(2)} s), exactamente como la ves en el visor.`
+                    : `Se renderiza el fotograma actual del timeline (t = ${currentTime.toFixed(2)} s). Mueve el cabezal o pausa en el instante que quieras antes de exportar.`}
                 </Notice>
               </div>
             </div>
             {exportButton(
-              `Exportar imagen ${exportSettings.imageFormat.toUpperCase()} (${exportSettings.width}×${exportSettings.height})`,
+              exportSettings.imageFormat === 'png'
+                ? `Exportar PNG estático (${exportSettings.width}×${exportSettings.height})`
+                : `Exportar imagen JPG (${exportSettings.width}×${exportSettings.height})`,
               exportImageNow,
               <ImageIcon size={12} />,
             )}

@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  Type,
   Upload,
 } from 'lucide-react';
 import type { Mesh } from 'three';
@@ -40,6 +41,7 @@ export function Viewport() {
   const previewQuality = useStudio((state) => state.previewQuality);
   const update = useStudio((state) => state.update);
   const setDialog = useStudio((state) => state.setDialog);
+  const setLeftTab = useStudio((state) => state.setLeftTab);
   const setImportTarget = useStudio((state) => state.setImportTarget);
   const loadSample = useStudio((state) => state.loadSample);
 
@@ -49,7 +51,15 @@ export function Viewport() {
 
   const lighting = project.lighting;
   const background = lighting.background;
-  const hasLogo = !!project.sources.front || (project.twoFace.enabled && !!project.sources.back);
+  const hasLogo =
+    project.text.enabled || !!project.sources.front || (project.twoFace.enabled && !!project.sources.back);
+
+  const startTextMode = () => {
+    update('text-enabled', (draft) => {
+      draft.text.enabled = true;
+    });
+    setLeftTab('text');
+  };
 
   useEffect(() => {
     setActiveView(null);
@@ -92,6 +102,7 @@ export function Viewport() {
     project.twoFace.useDifferentBack,
     project.twoFace.mirror,
     project.twoFace.rotation,
+    project.text,
   ]);
 
   const applyView = (view: ViewPreset) => {
@@ -258,7 +269,15 @@ export function Viewport() {
                 Probar ejemplo
               </Button>
             </div>
-            <p className="mt-3 text-[9.5px] text-faint">También puedes pegar una imagen con Ctrl+V.</p>
+            <button
+              type="button"
+              onClick={startTextMode}
+              className="mx-auto mt-3 flex items-center justify-center gap-1.5 text-[10.5px] font-medium text-accent2 transition-colors hover:text-accent"
+            >
+              <Type size={12} />
+              O crea letras 3D con el estudio de texto
+            </button>
+            <p className="mt-2 text-[9.5px] text-faint">También puedes pegar una imagen con Ctrl+V.</p>
           </div>
         </div>
       )}

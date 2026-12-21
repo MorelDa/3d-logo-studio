@@ -10,6 +10,7 @@ import {
 } from '@react-three/drei';
 import * as THREE from 'three';
 import { useStudio } from '../../store/studioStore';
+import type { Vec3 } from '../../types';
 import { setViewFromPreset, viewport, type ViewPreset } from '../../lib/viewportBridge';
 import { LogoObject } from './LogoObject';
 
@@ -27,25 +28,58 @@ function CameraRig() {
   const syncCamera = useCallback(() => {
     const controls = controlsRef.current;
     if (!controls) return;
+    const nextPosition: [number, number, number] = [camera.position.x, camera.position.y, camera.position.z];
+    const nextTarget: [number, number, number] = [controls.target.x, controls.target.y, controls.target.z];
+    if (![...nextPosition, ...nextTarget].every(Number.isFinite)) return;
     useStudio.getState().update(
       'camera-view',
       (draft) => {
-        draft.camera.position = [camera.position.x, camera.position.y, camera.position.z];
-        draft.camera.target = [controls.target.x, controls.target.y, controls.target.z];
+        draft.camera.position = nextPosition;
+        draft.camera.target = nextTarget;
       },
       { record: false },
     );
   }, [camera]);
 
   useEffect(() => {
-    camera.position.set(...cameraSettings.position);
-    camera.fov = cameraSettings.fov;
+    const isVec3 = (value: unknown): value is Vec3 =>
+      Array.isArray(value) && value.length === 3 && value.every((entry) => Number.isFinite(entry));
+    const rawPosition = cameraSettings.position;
+    const rawTarget = cameraSettings.target;
+    const position: Vec3 =
+      isVec3(rawPosition) && Math.hypot(rawPosition[0], rawPosition[1], rawPosition[2]) > 0.05
+        ? rawPosition
+        : [3.1, 2.1, 3.5];
+    const target: Vec3 = isVec3(rawTarget) ? rawTarget : [0, 0, 0];
+    const fov = Number.isFinite(cameraSettings.fov) ? cameraSettings.fov : 35;
+
+    camera.position.set(...position);
+    camera.up.set(0, 1, 0);
+    camera.fov = fov;
     camera.updateProjectionMatrix();
     const controls = controlsRef.current;
     if (controls) {
-      controls.target.set(...cameraSettings.target);
+      // OrbitControls keeps its damping deltas internally; if a pointer event ever
+      // produces NaN (e.g. while the canvas is zero-sized), reset them so the view
+      // never gets stuck on a black screen.
+      const brokenVector = (vector: unknown) =>
+        !vector ||
+        !Number.isFinite((vector as { x: number }).x) ||
+        !Number.isFinite((vector as { y: number }).y) ||
+        !Number.isFinite((vector as { z: number }).z);
+      if (
+        brokenVector(controls._sphericalDelta) ||
+        brokenVector(controls._panOffset) ||
+        !Number.isFinite(controls._scale)
+      ) {
+        controls._sphericalDelta?.set(0, 0, 0);
+        controls._panOffset?.set(0, 0, 0);
+        controls._scale = 1;
+      }
+      controls.target.set(...target);
       controls.update();
     }
+    camera.lookAt(...target);
     invalidate();
   }, [camera, cameraSettings, invalidate]);
 
@@ -59,11 +93,16 @@ function CameraRig() {
     };
     viewport.setView = setView;
     viewport.resetView = () => {
+      const controls = controlsRef.current;
+      if (controls) {
+        controls._sphericalDelta?.set(0, 0, 0);
+        controls._panOffset?.set(0, 0, 0);
+        controls._scale = 1;
+      }
       camera.position.set(3.1, 2.1, 3.5);
       camera.up.set(0, 1, 0);
       camera.fov = 35;
       camera.updateProjectionMatrix();
-      const controls = controlsRef.current;
       if (controls) {
         controls.target.set(0, 0, 0);
         controls.update();

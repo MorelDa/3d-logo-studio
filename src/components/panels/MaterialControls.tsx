@@ -3,6 +3,7 @@ import { Image as ImageIcon, Trash2, Upload } from 'lucide-react';
 import type { MaterialSettings } from '../../types';
 import { ColorField, Field, Row, Slider, Toggle } from '../ui';
 import { fileToDataUrl } from '../../lib/utils';
+import { COLOR_PALETTE } from '../../lib/colorPalette';
 
 export type MaterialPatch = Partial<MaterialSettings>;
 
@@ -49,6 +50,36 @@ export function MaterialControls({
             </div>
           </div>
         </Field>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between">
+          <span className="text-[10px] font-medium text-muted">Paleta de colores</span>
+          <span className="font-mono text-[9px] text-faint">
+            {COLOR_PALETTE.length} colores · {settings.color.toUpperCase()}
+          </span>
+        </div>
+        <div className="grid max-h-[142px] grid-cols-8 gap-1 overflow-y-auto scroll-thin pr-0.5">
+          {COLOR_PALETTE.map((entry) => {
+            const active = settings.color.toLowerCase() === entry.hex.toLowerCase();
+            return (
+              <button
+                key={`${entry.group}-${entry.name}`}
+                type="button"
+                title={`${entry.name} · ${entry.hex.toUpperCase()} (${entry.group})`}
+                aria-label={`Color ${entry.name}`}
+                aria-pressed={active}
+                onClick={() => onPatch({ color: entry.hex })}
+                className={`h-[22px] w-full rounded border transition-transform hover:scale-105 ${
+                  active
+                    ? 'border-white ring-2 ring-accent/70'
+                    : 'border-black/50 hover:border-white/70'
+                }`}
+                style={{ background: entry.hex }}
+              />
+            );
+          })}
+        </div>
       </div>
 
       <Slider

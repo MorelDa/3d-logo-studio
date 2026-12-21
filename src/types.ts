@@ -89,6 +89,41 @@ export interface TwoFaceSettings {
   material: MaterialSettings;
 }
 
+export type TextAlign = 'left' | 'center' | 'right';
+
+export interface CustomFontData {
+  id: string;
+  name: string;
+  dataUrl: string;
+}
+
+/** Text-to-3D settings. The extrusion depth and bevel are shared with geometry. */
+export interface TextSettings {
+  enabled: boolean;
+  content: string;
+  fontId: string;
+  customFont: CustomFontData | null;
+  /** Font size in scene units. */
+  size: number;
+  /** Tracking between glyphs, in em units. */
+  letterSpacing: number;
+  lineHeight: number;
+  align: TextAlign;
+  /** Arc amount: -1 (down) .. 0 (straight) .. 1 (up). */
+  curve: number;
+  /** Outline offset applied to the letter contours. */
+  inflate: number;
+}
+
+export type TextSurface = 'front' | 'bevel' | 'side' | 'back';
+
+export interface TextMaterials {
+  front: MaterialSettings;
+  bevel: MaterialSettings;
+  side: MaterialSettings;
+  back: MaterialSettings;
+}
+
 export interface BackgroundSettings {
   mode: 'transparent' | 'color' | 'image';
   color: string;
@@ -193,6 +228,8 @@ export interface Project {
   geometry: GeometrySettings;
   material: MaterialSettings;
   twoFace: TwoFaceSettings;
+  text: TextSettings;
+  textMaterials: TextMaterials;
   transform: TransformSettings;
   lighting: LightingSettings;
   camera: CameraSettings;
@@ -201,7 +238,7 @@ export interface Project {
   exportSettings: ExportSettings;
 }
 
-export type LeftTab = 'objects' | 'layers' | 'materials' | 'animations' | 'presets';
+export type LeftTab = 'text' | 'objects' | 'layers' | 'materials' | 'animations' | 'presets';
 export type DialogName = 'import' | 'export' | 'settings' | 'project' | null;
 export type ImportTarget = 'front' | 'back';
 
